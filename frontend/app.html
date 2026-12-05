@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GetFitFind — Dashboard</title>
+  <link rel="manifest" href="manifest.json" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body class="bg-slate-50 text-slate-800 pb-20 md:pb-0">
+  <div class="flex min-h-screen">
+    <!-- Desktop Sidebar -->
+    <aside class="hidden md:flex md:flex-col w-64 bg-white border-r border-slate-200 p-5 justify-between">
+      <div>
+        <div class="flex items-center gap-3 mb-8 px-2">
+          <div class="w-9 h-9 rounded-xl bg-emerald-500 text-white flex items-center justify-center font-bold">GF</div>
+          <span class="text-lg font-bold text-slate-800">GetFitFind</span>
+        </div>
+        <nav class="space-y-1.5">
+          <button data-tab="dashboard" class="nav-btn active w-full text-left px-4 py-2.5 rounded-xl text-sm text-slate-600 hover:bg-slate-100">Dashboard</button>
+          <button data-tab="activity" class="nav-btn w-full text-left px-4 py-2.5 rounded-xl text-sm text-slate-600 hover:bg-slate-100">Activity</button>
+          <button data-tab="health" class="nav-btn w-full text-left px-4 py-2.5 rounded-xl text-sm text-slate-600 hover:bg-slate-100">Health Tracker</button>
+          <button data-tab="progress" class="nav-btn w-full text-left px-4 py-2.5 rounded-xl text-sm text-slate-600 hover:bg-slate-100">Progress</button>
+          <button data-tab="profile" class="nav-btn w-full text-left px-4 py-2.5 rounded-xl text-sm text-slate-600 hover:bg-slate-100">My Profile</button>
+        </nav>
+      </div>
+      <button id="logoutBtnDesktop" class="w-full px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100">Sign Out</button>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 p-5 md:p-8 max-w-5xl mx-auto w-full">
+      <!-- 1. DASHBOARD TAB -->
+      <section id="tab-dashboard" class="tab-section active space-y-6">
+        <div class="flex flex-wrap items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-slate-200">
+          <div>
+            <h1 class="text-xl font-bold text-slate-800">Welcome back, <span id="userName">Athlete</span></h1>
+            <p class="text-sm text-slate-500">Here is your daily wellness snapshot.</p>
+          </div>
+          <div class="flex items-center gap-3">
+            <span class="px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">BMI: <span id="bmiBadge">--</span></span>
+            <span class="px-3 py-1.5 rounded-full bg-teal-50 text-teal-700 text-xs font-semibold capitalize" id="goalBadge">--</span>
+          </div>
+        </div>
+
+        <!-- 3 KPI Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="bg-white p-5 rounded-2xl border border-slate-200">
+            <p class="text-xs font-medium text-slate-500">Daily Steps</p>
+            <p class="text-2xl font-bold text-emerald-600 mt-1"><span id="dashSteps">0</span> <span class="text-xs font-normal text-slate-400">/ <span id="dashStepTarget">8000</span></span></p>
+            <div class="w-full bg-slate-100 h-2 rounded-full mt-3"><div id="stepBar" class="bg-emerald-500 h-2 rounded-full" style="width:0%"></div></div>
+          </div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200">
+            <p class="text-xs font-medium text-slate-500">Water Intake</p>
+            <p class="text-2xl font-bold text-teal-600 mt-1"><span id="dashWater">0</span> ml <span class="text-xs font-normal text-slate-400">/ <span id="dashWaterTarget">2500</span> ml</span></p>
+            <div class="w-full bg-slate-100 h-2 rounded-full mt-3"><div id="waterBar" class="bg-teal-500 h-2 rounded-full" style="width:0%"></div></div>
+          </div>
+          <div class="bg-white p-5 rounded-2xl border border-slate-200">
+            <p class="text-xs font-medium text-slate-500">Calories (In / Burned)</p>
+            <p class="text-2xl font-bold text-amber-500 mt-1"><span id="dashCalIn">0</span> <span class="text-xs font-normal text-slate-400">kcal / -<span id="dashCalBurn">0</span></span></p>
+            <div class="w-full bg-slate-100 h-2 rounded-full mt-3"><div id="calBar" class="bg-amber-500 h-2 rounded-full" style="width:0%"></div></div>
+          </div>
+        </div>
+
+        <!-- AI Coach Card -->
+        <div class="bg-white p-6 rounded-2xl border border-slate-200">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 class="text-base font-bold text-slate-800">Gemini AI Daily Workout & Habit Coach</h2>
+              <p class="text-xs text-slate-500">Tailored to your BMI, goal, sleep, and live step count.</p>
+            </div>
+            <button id="generateAiBtn" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold transition">Generate Today's Plan</button>
+          </div>
+          <div id="aiPlanBox" class="text-sm text-slate-600 bg-slate-50 rounded-xl p-4 border border-slate-200">
+            Click <strong>Generate Today's Plan</strong> for a personalized workout and hydration focus.
+          </div>
+        </div>
+
+        <!-- Achievements -->
+        <div class="bg-white p-6 rounded-2xl border border-slate-200">
+          <h2 class="text-base font-bold text-slate-800 mb-3">Earned Achievements</h2>
+          <div id="badgesList" class="flex flex-wrap gap-2 text-xs text-slate-500">No badges earned yet. Hit 10,000 steps or 2,500ml water!</div>
+        </div>
+      </section>
+
+      <!-- 2. ACTIVITY TAB -->
+      <section id="tab-activity" class="tab-section space-y-6">
+        <div class="bg-white p-6 rounded-2xl border border-slate-200">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-bold text-slate-800">Step Counter (Device Motion Sensor)</h2>
+              <p class="text-xs text-slate-500">Walk with your phone open or test manually on desktop.</p>
+            </div>
+            <div class="flex gap-2">
+              <button id="startSensorBtn" class="px-3.5 py-2 rounded-xl bg-emerald-500 text-white text-xs font-semibold">Enable Motion Sensor</button>
+              <button id="add500StepsBtn" class="px-3.5 py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">+500 Steps</button>
+            </div>
+          </div>
+          <p class="text-3xl font-bold text-emerald-600 mt-4"><span id="actSteps">0</span> <span class="text-sm font-normal text-slate-400">steps today</span></p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <!-- Log Workout -->
+          <form id="workoutForm" class="bg-white p-6 rounded-2xl border border-slate-200 space-y-3">
+            <h3 class="text-base font-bold text-slate-800">Log Workout</h3>
+            <input type="text" id="wName" placeholder="e.g. Morning Run, Push-ups" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
+            <div class="grid grid-cols-2 gap-3">
+              <input type="number" id="wDuration" placeholder="Duration (mins)" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
+              <input type="number" id="wCalories" placeholder="Calories burned" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
+            </div>
+            <button type="submit" class="w-full py-2 rounded-xl bg-emerald-500 text-white text-xs font-semibold">Save Workout</button>
+          </form>
+
+          <!-- Log Calories -->
+          <form id="calorieForm" class="bg-white p-6 rounded-2xl border border-slate-200 space-y-3">
+            <h3 class="text-base font-bold text-slate-800">Daily Calorie Intake</h3>
+            <input type="number" id="calInput" placeholder="Total kcal consumed today" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
+            <button type="submit" class="w-full py-2 rounded-xl bg-amber-500 text-white text-xs font-semibold">Update Calories</button>
+          </form>
+        </div>
+
+        <div class="bg-white p-6 rounded-2xl border border-slate-200">
+          <h3 class="text-base font-bold text-slate-800 mb-3">Today's Workouts</h3>
+          <ul id="workoutList" class="space-y-2 text-sm text-slate-600"></ul>
+        </div>
+      </section>
+
+      <!-- 3. HEALTH TRACKER TAB -->
+      <section id="tab-health" class="tab-section space-y-6">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <!-- Water Tracker -->
+          <div class="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-bold text-slate-800">Water Intake</h3>
+              <button id="waterReminderBtn" class="px-3 py-1 rounded-lg bg-teal-50 text-teal-700 text-xs font-medium">Enable Hourly Reminder</button>
+            </div>
+            <p class="text-3xl font-bold text-teal-600"><span id="healthWater">0</span> ml</p>
+            <div class="flex gap-2">
+              <button onclick="logWater(250)" class="flex-1 py-2 rounded-xl bg-teal-500 text-white text-xs font-semibold">+250 ml</button>
+              <button onclick="logWater(500)" class="flex-1 py-2 rounded-xl bg-teal-500 text-white text-xs font-semibold">+500 ml</button>
+              <button onclick="logWater(1000)" class="flex-1 py-2 rounded-xl bg-teal-500 text-white text-xs font-semibold">+1000 ml</button>
+            </div>
+          </div>
+
+          <!-- Sleep Tracker -->
+          <form id="sleepForm" class="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+            <h3 class="text-base font-bold text-slate-800">Sleep Duration</h3>
+            <p class="text-sm text-slate-500">Logged today: <strong id="healthSleep">0</strong> hrs</p>
+            <input type="number" step="0.5" id="sleepInput" placeholder="Hours slept (e.g. 7.5)" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
+            <button type="submit" class="w-full py-2 rounded-xl bg-emerald-500 text-white text-xs font-semibold">Save Sleep</button>
+          </form>
+        </div>
+
+        <!-- Healthy Habits -->
+        <div class="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+          <h3 class="text-base font-bold text-slate-800">Daily Healthy Habits</h3>
+          <form id="habitForm" class="flex gap-2">
+            <input type="text" id="habitTitle" placeholder="New habit (e.g. 15 min stretching, No sugar)" required class="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
+            <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-500 text-white text-xs font-semibold">Add Habit</button>
+          </form>
+          <ul id="habitList" class="divide-y divide-slate-100"></ul>
+        </div>
+      </section>
+
+      <!-- 4. PROGRESS TAB -->
+      <section id="tab-progress" class="tab-section space-y-6">
+        <div class="flex items-center justify-between bg-white p-6 rounded-2xl border border-slate-200">
+          <h2 class="text-base font-bold text-slate-800">Fitness Analytics</h2>
+          <div class="flex gap-2">
+            <button onclick="loadCharts(7)" class="px-3.5 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">7 Days</button>
+            <button onclick="loadCharts(30)" class="px-3.5 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold">30 Days</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="bg-white p-6 rounded-2xl border border-slate-200">
+            <h3 class="text-sm font-bold text-slate-700 mb-3">Steps History</h3>
+            <canvas id="stepsChart"></canvas>
+          </div>
+          <div class="bg-white p-6 rounded-2xl border border-slate-200">
+            <h3 class="text-sm font-bold text-slate-700 mb-3">Water Intake (ml)</h3>
+            <canvas id="waterChart"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. MY PROFILE TAB -->
+      <section id="tab-profile" class="tab-section">
+        <form id="profileForm" class="bg-white p-6 rounded-2xl border border-slate-200 space-y-4 max-w-xl">
+          <h2 class="text-base font-bold text-slate-800">My Profile & Personal Goals</h2>
+          <div class="grid grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Height (cm)</label>
+              <input type="number" step="0.1" id="profHeight" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Weight (kg)</label>
+              <input type="number" step="0.1" id="profWeight" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Fitness Goal</label>
+            <select id="profGoal" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white">
+              <option value="general_fitness">General Fitness</option>
+              <option value="weight_loss">Weight Loss</option>
+              <option value="muscle_gain">Muscle Gain</option>
+              <option value="endurance">Endurance</option>
+            </select>
+          </div>
+          <div class="grid grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Step Target</label>
+              <input type="number" id="profSteps" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Water (ml)</label>
+              <input type="number" id="profWater" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Calories</label>
+              <input type="number" id="profCalories" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
+            </div>
+          </div>
+          <div class="flex gap-3 pt-2">
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-500 text-white text-xs font-semibold">Save Changes</button>
+            <button type="button" id="logoutBtnMobile" class="md:hidden px-5 py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">Sign Out</button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 flex justify-around py-2 z-50">
+    <button data-tab="dashboard" class="nav-btn active px-3 py-1.5 rounded-lg text-xs">Dashboard</button>
+    <button data-tab="activity" class="nav-btn px-3 py-1.5 rounded-lg text-xs">Activity</button>
+    <button data-tab="health" class="nav-btn px-3 py-1.5 rounded-lg text-xs">Health</button>
+    <button data-tab="progress" class="nav-btn px-3 py-1.5 rounded-lg text-xs">Progress</button>
+    <button data-tab="profile" class="nav-btn px-3 py-1.5 rounded-lg text-xs">Profile</button>
+  </nav>
+
+  <script src="js/api.js"></script>
+  <script src="js/sensors.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
