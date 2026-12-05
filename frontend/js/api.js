@@ -1,4 +1,4 @@
-const API_BASE_URL = "http://127.0.0.1:8000";
+const API_BASE_URL = "https://getfitfind.onrender.com";
 
 async function apiFetch(endpoint, method = "GET", body = null, auth = true) {
   const headers = { "Content-Type": "application/json" };
