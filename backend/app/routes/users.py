@@ -1,21 +1,57 @@
+import re
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel
 from app.database import get_db
 from app.auth import hash_password, verify_password, create_access_token, get_current_user
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
 
+COUNTRY_RULES = {
+    "+91": (10, "India (+91) requires exactly 10 digits"),
+    "+1": (10, "USA/Canada (+1) requires exactly 10 digits"),
+    "+44": (10, "UK (+44) requires exactly 10 digits"),
+    "+971": (9, "UAE (+971) requires exactly 9 digits"),
+    "+61": (9, "Australia (+61) requires exactly 9 digits"),
+}
+
+def format_and_validate_phone(country_code: Optional[str], phone_number: Optional[str]) -> Optional[str]:
+    if not phone_number or not phone_number.strip():
+        return None
+    digits = re.sub(r"\D", "", phone_number)
+    code = (country_code or "+91").strip()
+    if code not in COUNTRY_RULES:
+        raise HTTPException(status_code=400, detail="Unsupported country code")
+    req_len, err_msg = COUNTRY_RULES[code]
+    if len(digits) != req_len:
+        raise HTTPException(status_code=400, detail=err_msg)
+    return f"{code}{digits}"
+
+def clean_email(email: Optional[str]) -> Optional[str]:
+    if not email or not email.strip():
+        return None
+    val = email.strip().lower()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", val):
+        raise HTTPException(status_code=400, detail="Please enter a valid email address")
+    return val
+
 class RegisterRequest(BaseModel):
     full_name: str
-    email: EmailStr
+    email: Optional[str] = None
+    country_code: Optional[str] = "+91"
+    phone: Optional[str] = None
     password: str
     height_cm: float = 170.0
     weight_kg: float = 70.0
     fitness_goal: str = "general_fitness"
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    identifier: str  # Email or full mobile number (e.g. +919876543210)
     password: str
+
+class ResetPasswordRequest(BaseModel):
+    identifier: str
+    new_password: str
 
 class UpdateGoalsRequest(BaseModel):
     height_cm: float
@@ -27,38 +63,67 @@ class UpdateGoalsRequest(BaseModel):
 
 @router.post("/register")
 def register(data: RegisterRequest, conn=Depends(get_db)):
+    email_val = clean_email(data.email)
+    phone_val = format_and_validate_phone(data.country_code, data.phone)
+
+    if not email_val and not phone_val:
+        raise HTTPException(status_code=400, detail="Provide an email address, a mobile number, or both")
+
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("SELECT id FROM users WHERE email = %s", (data.email,))
-    if cursor.fetchone():
-        raise HTTPException(status_code=400, detail="Email already registered")
+    if email_val:
+        cursor.execute("SELECT id FROM users WHERE email = %s", (email_val,))
+        if cursor.fetchone():
+            raise HTTPException(status_code=400, detail="Email is already registered")
+    if phone_val:
+        cursor.execute("SELECT id FROM users WHERE phone = %s", (phone_val,))
+        if cursor.fetchone():
+            raise HTTPException(status_code=400, detail="Mobile number is already registered")
 
     hashed = hash_password(data.password)
     cursor.execute(
-        """INSERT INTO users (full_name, email, password_hash, height_cm, weight_kg, fitness_goal)
-           VALUES (%s, %s, %s, %s, %s, %s)""",
-        (data.full_name, data.email, hashed, data.height_cm, data.weight_kg, data.fitness_goal),
+        """INSERT INTO users (full_name, email, phone, password_hash, height_cm, weight_kg, fitness_goal)
+           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+        (data.full_name.strip(), email_val, phone_val, hashed, data.height_cm, data.weight_kg, data.fitness_goal),
     )
     conn.commit()
     user_id = cursor.lastrowid
-    token = create_access_token(user_id, data.email)
+    token = create_access_token(user_id, email_val or phone_val)
     return {"access_token": token, "user_id": user_id, "full_name": data.full_name}
 
 @router.post("/login")
 def login(data: LoginRequest, conn=Depends(get_db)):
+    ident = data.identifier.strip().lower()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("SELECT * FROM users WHERE email = %s", (data.email,))
+    cursor.execute("SELECT * FROM users WHERE email = %s OR phone = %s", (ident, ident))
     user = cursor.fetchone()
-    if not user or not verify_password(data.password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    token = create_access_token(user["id"], user["email"])
+    if not user or not verify_password(data.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email/mobile or password")
+
+    token = create_access_token(user["id"], user["email"] or user["phone"])
     return {"access_token": token, "user_id": user["id"], "full_name": user["full_name"]}
+
+@router.post("/reset-password")
+def reset_password(data: ResetPasswordRequest, conn=Depends(get_db)):
+    if len(data.new_password) < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
+    ident = data.identifier.strip().lower()
+    cursor = conn.cursor(dictionary=True)
+    cursor.execute("SELECT id FROM users WHERE email = %s OR phone = %s", (ident, ident))
+    user = cursor.fetchone()
+    if not user:
+        raise HTTPException(status_code=404, detail="No account found with that email or mobile number")
+
+    hashed = hash_password(data.new_password)
+    cursor.execute("UPDATE users SET password_hash = %s WHERE id = %s", (hashed, user["id"]))
+    conn.commit()
+    return {"message": "Password reset successful! You can now sign in."}
 
 @router.get("/me")
 def get_profile(user_id: int = Depends(get_current_user), conn=Depends(get_db)):
     cursor = conn.cursor(dictionary=True)
     cursor.execute(
-        """SELECT id, full_name, email, height_cm, weight_kg, fitness_goal,
+        """SELECT id, full_name, email, phone, height_cm, weight_kg, fitness_goal,
                   daily_step_target, daily_water_target_ml, daily_calorie_target
            FROM users WHERE id = %s""",
         (user_id,),

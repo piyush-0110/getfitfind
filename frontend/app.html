@@ -10,6 +10,9 @@
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body class="bg-slate-50 text-slate-800 pb-20 md:pb-0">
+  <!-- Floating Toast Pop-up (Green = Success, Red = Error) -->
+  <div id="toastPopup" class="hidden fixed top-5 right-5 z-50 max-w-sm px-4 py-3 rounded-xl shadow-lg text-white text-sm font-semibold transition-all duration-300"></div>
+
   <div class="flex min-h-screen">
     <!-- Desktop Sidebar -->
     <aside class="hidden md:flex md:flex-col w-64 bg-white border-r border-slate-200 p-5 justify-between">
@@ -199,12 +202,16 @@
             </div>
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">Fitness Goal</label>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Primary Fitness Goal</label>
             <select id="profGoal" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white">
-              <option value="general_fitness">General Fitness</option>
-              <option value="weight_loss">Weight Loss</option>
-              <option value="muscle_gain">Muscle Gain</option>
-              <option value="endurance">Endurance</option>
+              <option value="general_fitness">General Fitness & Daily Energy</option>
+              <option value="weight_loss">Weight & Fat Loss</option>
+              <option value="muscle_gain">Muscle Gain & Strength</option>
+              <option value="endurance">Stamina & Cardio Endurance</option>
+              <option value="flexibility_mobility">Flexibility, Yoga & Mobility</option>
+              <option value="athletic_performance">Athletic Speed & Agility</option>
+              <option value="posture_core">Core Stability & Posture</option>
+              <option value="stress_relief">Stress Relief & Active Recovery</option>
             </select>
           </div>
           <div class="grid grid-cols-3 gap-3">
