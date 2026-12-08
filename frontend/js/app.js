@@ -13,70 +13,107 @@ const GOAL_DISPLAY_NAMES = {
   stress_relief: "Stress Relief",
 };
 
-// Green / Red Floating Toast Notification
+document.getElementById("todayDateLabel").textContent = new Date().toLocaleDateString("en-US", {
+  weekday: "long",
+  month: "short",
+  day: "numeric",
+});
+
+// Register Service Worker for Interactive Notifications & Offline Support
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (event.data?.type === "WATER_LOGGED") {
+      showToast(`+${event.data.amount} ml logged from notification!`, true);
+      loadDashboard();
+    }
+  });
+}
+
 function showToast(message, isSuccess = true) {
   const toast = document.getElementById("toastPopup");
   if (!toast) return;
   toast.textContent = message;
-  toast.className = `fixed top-5 right-5 z-50 max-w-sm px-4 py-3 rounded-xl shadow-lg text-white text-sm font-semibold ${
-    isSuccess ? "bg-emerald-600" : "bg-red-600"
+  toast.className = `fixed top-5 right-5 z-50 max-w-sm px-4 py-3 rounded-2xl shadow-xl text-white text-sm font-semibold ${
+    isSuccess ? "bg-[#344E41]" : "bg-red-600"
   }`;
   toast.classList.remove("hidden");
   setTimeout(() => toast.classList.add("hidden"), 3500);
 }
 
-// Tab Navigation (Desktop + Mobile)
+function switchTab(target) {
+  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(`.nav-btn[data-tab="${target}"]`).forEach((b) => b.classList.add("active"));
+  document.querySelectorAll(".tab-section").forEach((sec) => sec.classList.remove("active"));
+  document.getElementById(`tab-${target}`).classList.add("active");
+  if (target === "rank" && typeof loadCharts === "function") loadCharts(7);
+}
+window.switchTab = switchTab;
+
 document.querySelectorAll(".nav-btn").forEach((btn) => {
-  btn.onclick = () => {
-    const target = btn.dataset.tab;
-    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(`.nav-btn[data-tab="${target}"]`).forEach((b) => b.classList.add("active"));
-    document.querySelectorAll(".tab-section").forEach((sec) => sec.classList.remove("active"));
-    document.getElementById(`tab-${target}`).classList.add("active");
-    if (target === "progress" && typeof loadCharts === "function") loadCharts(7);
-  };
+  btn.onclick = () => switchTab(btn.dataset.tab);
 });
 
-// Sign Out
+// Sign Out (Red Buttons)
 function logout() {
   localStorage.removeItem("gff_token");
   window.location.href = "index.html";
 }
 document.getElementById("logoutBtnDesktop").onclick = logout;
+document.getElementById("logoutBtnTopMobile").onclick = logout;
 document.getElementById("logoutBtnMobile").onclick = logout;
 
-// Load Profile, Activity, and Wellness Data
+// Load All Dashboard, Activity, Wellness, and Leaderboard Data
 async function loadDashboard() {
   try {
-    const [profile, activity, wellness, habits] = await Promise.all([
+    const [profile, activity, wellness, habits, rankData] = await Promise.all([
       apiFetch("/api/users/me"),
       apiFetch("/api/activity/today"),
       apiFetch("/api/wellness/summary?days=7"),
       apiFetch("/api/wellness/habits"),
+      apiFetch("/api/users/leaderboard"),
     ]);
 
     document.getElementById("userName").textContent = profile.full_name;
     document.getElementById("bmiBadge").textContent = profile.bmi;
     document.getElementById("goalBadge").textContent =
-      GOAL_DISPLAY_NAMES[profile.fitness_goal] || profile.fitness_goal.replace("_", " ");
+      GOAL_DISPLAY_NAMES[profile.fitness_goal] || profile.fitness_goal;
+
+    const streak = profile.current_streak || 0;
+    document.getElementById("dashStreak").textContent = streak;
+    document.getElementById("profileStreakCount").textContent = streak;
+
+    const myRank = rankData.my_rank ? rankData.my_rank.rank : "--";
+    document.getElementById("dashRank").textContent = myRank;
+    document.getElementById("boardMyRank").textContent = myRank;
+    document.getElementById("profileRankCount").textContent = myRank;
 
     document.getElementById("dashStepTarget").textContent = profile.daily_step_target;
     document.getElementById("dashWaterTarget").textContent = profile.daily_water_target_ml;
 
     // Populate Profile Form
+    document.getElementById("profGender").value = profile.gender || "prefer_not_to_say";
     document.getElementById("profHeight").value = profile.height_cm;
     document.getElementById("profWeight").value = profile.weight_kg;
     document.getElementById("profGoal").value = profile.fitness_goal;
     document.getElementById("profSteps").value = profile.daily_step_target;
     document.getElementById("profWater").value = profile.daily_water_target_ml;
     document.getElementById("profCalories").value = profile.daily_calorie_target;
+    document.getElementById("profBedtime").value = profile.bedtime_goal || "22:30";
+    document.getElementById("profWaketime").value = profile.wake_time_goal || "06:30";
 
-    // Extract Today's Metrics
-    const todayAct = activity.today || activity || {};
-    const todayWell = wellness.today || wellness || {};
+    // Start Smart Water & Sleep/Wake Schedule
+    initSmartNotifications(profile.bedtime_goal || "22:30", profile.wake_time_goal || "06:30");
 
-    const steps = todayAct.steps || 0;
-    if (typeof setInitialSteps === "function") setInitialSteps(steps);
+    // Extract Today's Metrics & Preserve Persistent Steps
+    const todayAct = activity.today || {};
+    const todayWell = wellness.today || {};
+
+    const steps = setInitialSteps(todayAct.steps || 0);
+    if (steps > (todayAct.steps || 0)) {
+      syncStepsToServer(steps);
+    }
+
     const calIn = todayAct.calories_consumed || 0;
     const calBurn = todayAct.calories_burned || 0;
     const water = todayWell.water_ml || 0;
@@ -96,89 +133,145 @@ async function loadDashboard() {
 
     // Render Today's Workouts
     const workouts = activity.workouts || [];
-    const workoutList = document.getElementById("workoutList");
-    workoutList.innerHTML = workouts.length
+    document.getElementById("workoutList").innerHTML = workouts.length
       ? workouts
           .map(
             (w) =>
-              `<li class="flex justify-between items-center p-3 rounded-xl bg-slate-50 border border-slate-100">
-                <span class="font-medium text-slate-700">${w.workout_name}</span>
-                <span class="text-xs text-slate-500">${w.duration_mins} mins • ${w.calories_burned} kcal</span>
+              `<li class="flex justify-between items-center p-3.5 rounded-2xl bg-[#F8F7F0] border border-[#E8E4D5]">
+                <span class="font-bold text-[#101C2C]">${w.workout_name}</span>
+                <span class="text-xs font-semibold text-[#344E41]">${w.duration_mins} mins • ${w.calories_burned} kcal</span>
               </li>`
           )
           .join("")
-      : `<li class="text-xs text-slate-400">No workouts logged yet today.</li>`;
+      : `<li class="text-xs text-[#697653]">No workouts logged yet today.</li>`;
 
     // Render Habits
     const habitItems = Array.isArray(habits) ? habits : habits.habits || [];
-    const habitList = document.getElementById("habitList");
-    habitList.innerHTML = habitItems.length
+    document.getElementById("habitList").innerHTML = habitItems.length
       ? habitItems
           .map(
             (h) =>
-              `<li class="py-2.5 flex items-center justify-between">
+              `<li class="py-3 flex items-center justify-between">
                 <label class="flex items-center gap-3 cursor-pointer">
-                  <input type="checkbox" ${h.completed ? "checked" : ""} onchange="toggleHabit(${h.id})" class="w-4 h-4 accent-emerald-500 rounded" />
-                  <span class="text-sm ${h.completed ? "line-through text-slate-400" : "text-slate-700"}">${h.title}</span>
+                  <input type="checkbox" ${h.completed ? "checked" : ""} onchange="toggleHabit(${h.id})" class="w-4 h-4 accent-[#101C2C] rounded" />
+                  <span class="text-sm font-medium ${h.completed ? "line-through text-[#697653]" : "text-[#101C2C]"}">${h.title}</span>
                 </label>
               </li>`
           )
           .join("")
-      : `<li class="py-2 text-xs text-slate-400">No habits added yet. Add one above!</li>`;
+      : `<li class="py-2 text-xs text-[#697653]">No habits added yet. Add one above or adopt an AI habit!</li>`;
 
-    // Render Badges
-    const badges = wellness.badges || [];
-    if (badges.length) {
-      document.getElementById("badgesList").innerHTML = badges
-        .map(
-          (b) =>
-            `<span class="px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">🏆 ${b.badge_code.replace("_", " ")}</span>`
-        )
-        .join("");
-    }
+    // Render Leaderboard Table
+    const board = rankData.leaderboard || [];
+    document.getElementById("leaderboardBody").innerHTML = board
+      .map(
+        (u) => `
+        <tr class="${u.is_me ? "bg-[#D7F36B]/30 font-bold" : ""}">
+          <td class="py-3 px-2">#${u.rank}</td>
+          <td class="py-3 px-2">${u.full_name} ${u.is_me ? "<span class='text-[10px] px-1.5 py-0.5 rounded bg-[#101C2C] text-[#20D6C7]'>YOU</span>" : ""}</td>
+          <td class="py-3 px-2">${u.today_steps.toLocaleString()}</td>
+          <td class="py-3 px-2">${u.today_burned} kcal</td>
+          <td class="py-3 px-2">🔥 ${u.streak}d</td>
+          <td class="py-3 px-2 text-right font-extrabold text-[#101C2C]">${u.score}</td>
+        </tr>`
+      )
+      .join("");
   } catch (err) {
     showToast(err.message || "Failed to load dashboard", false);
   }
 }
 
-// Generate AI Coach Plan + One-Click Log Button
+// Generate Day-Wise AI Workout (with GIFs), Diet Plan & Habits
 document.getElementById("generateAiBtn").onclick = async () => {
   const btn = document.getElementById("generateAiBtn");
   const box = document.getElementById("aiPlanBox");
   btn.disabled = true;
   btn.textContent = "Generating...";
-  box.innerHTML = `<p class="text-xs text-slate-500">Building your goal-specific workout plan...</p>`;
+  box.innerHTML = `<p class="text-xs text-[#697653]">Creating your day-wise animated workout, diet, and habit plan...</p>`;
 
   try {
     const plan = await apiFetch("/api/ai/recommend", "POST");
     latestAiPlan = plan;
+
     const exercisesHtml = (plan.exercises || [])
       .map(
-        (ex) =>
-          `<li class="flex justify-between py-1.5 border-b border-slate-200/70 last:border-none">
-            <span class="font-medium text-slate-700">${ex.name}</span>
-            <span class="text-xs font-semibold text-emerald-700">${ex.sets_reps}</span>
-          </li>`
+        (ex) => `
+        <div class="flex items-center gap-3 p-2.5 rounded-2xl bg-white border border-[#E8E4D5]">
+          <img src="${ex.gif_url}" alt="${ex.name}" class="w-16 h-16 rounded-xl object-cover bg-[#F3F7F8] border border-[#E8E4D5] shrink-0" />
+          <div class="flex-1 min-w-0">
+            <p class="font-bold text-[#101C2C] text-xs md:text-sm truncate">${ex.name}</p>
+            <p class="text-xs text-[#344E41] font-semibold">${ex.sets_reps}</p>
+            <span class="inline-block mt-1 px-2 py-0.5 rounded-md bg-[#20D6C7]/20 text-[#101C2C] text-[10px] font-bold">⏱ ${ex.duration_mins || 5} mins</span>
+          </div>
+        </div>`
+      )
+      .join("");
+
+    const meals = plan.diet_plan?.meals || [];
+    const totalDietCal = plan.diet_plan?.total_calories || 2000;
+    const dietHtml = meals
+      .map(
+        (m) => `
+        <div class="flex items-center justify-between gap-2 py-2 border-b border-[#E8E4D5] last:border-none text-xs">
+          <div>
+            <span class="font-bold text-[#101C2C]">${m.meal}:</span>
+            <span class="text-[#343D2D]">${m.items}</span>
+          </div>
+          <button type="button" onclick="addDietMealCalories(${m.calories}, '${m.meal}')" class="px-2.5 py-1 rounded-lg bg-[#D7F36B] text-[#101C2C] font-bold whitespace-nowrap">
+            +${m.calories} kcal
+          </button>
+        </div>`
+      )
+      .join("");
+
+    const habitsHtml = (plan.suggested_habits || [])
+      .map(
+        (h) => `
+        <div class="flex items-center justify-between gap-2 py-1.5 text-xs">
+          <span class="text-[#343D2D]">• ${h}</span>
+          <button type="button" onclick="adoptAiHabit('${h.replace(/'/g, "\\'")}')" class="px-2.5 py-1 rounded-lg bg-[#101C2C] text-[#20D6C7] font-bold whitespace-nowrap">
+            + Add Habit
+          </button>
+        </div>`
       )
       .join("");
 
     box.innerHTML = `
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div>
-          <h3 class="font-bold text-slate-800 text-base">${plan.workout_title}</h3>
-          <p class="text-xs text-slate-500">${plan.total_duration_mins} mins • ~${plan.estimated_calories} kcal burn</p>
+      <div class="space-y-4">
+        <!-- Workout Header & Log Button -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E8E4D5]">
+          <div>
+            <span class="px-2.5 py-0.5 rounded-full bg-[#101C2C] text-[#D7F36B] text-[10px] font-bold uppercase">${plan.day_name || "Today"}'s Routine</span>
+            <h3 class="font-extrabold text-[#101C2C] text-base mt-1">${plan.workout_title}</h3>
+            <p class="text-xs text-[#697653]">${plan.total_duration_mins} mins total • ~${plan.estimated_calories} kcal burn</p>
+          </div>
+          <button type="button" onclick="logAiWorkout()" class="px-4 py-2 rounded-xl bg-[#20D6C7] text-[#101C2C] text-xs font-extrabold hover:opacity-90 transition">
+            ✓ Complete & Log Workout
+          </button>
         </div>
-        <button type="button" onclick="logAiWorkout()" class="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition">
-          ✓ Log This Workout
-        </button>
-      </div>
-      <ul class="mb-3 bg-white rounded-xl p-3 border border-slate-200">${exercisesHtml}</ul>
-      <div class="space-y-1 text-xs text-slate-600">
-        <p>💧 <strong>Hydration:</strong> ${plan.hydration_tip}</p>
-        <p>🎯 <strong>Habit Focus:</strong> ${plan.habit_focus}</p>
+
+        <!-- Animated Exercise Demos -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">${exercisesHtml}</div>
+
+        <!-- Personalized Diet Plan -->
+        <div class="p-4 rounded-2xl bg-[#F6F4EA] border border-[#E8E4D5]">
+          <div class="flex items-center justify-between mb-2">
+            <h4 class="text-xs font-extrabold text-[#343D2D] uppercase">🥗 Recommended Daily Diet (${totalDietCal} kcal)</h4>
+            <button type="button" onclick="addDietMealCalories(${totalDietCal}, 'Full Day Diet')" class="px-3 py-1 rounded-lg bg-[#344E41] text-white text-[11px] font-bold">
+              Auto-Log Full Diet
+            </button>
+          </div>
+          ${dietHtml}
+        </div>
+
+        <!-- AI Suggested Habits -->
+        <div class="p-4 rounded-2xl bg-white border border-[#E8E4D5]">
+          <h4 class="text-xs font-extrabold text-[#101C2C] uppercase mb-1.5">✨ AI Suggested Daily Habits</h4>
+          ${habitsHtml}
+        </div>
       </div>
     `;
-    showToast("Today's personalized plan is ready!", true);
+    showToast("Today's workout, diet & habit plan is ready!", true);
   } catch (err) {
     box.innerHTML = `<p class="text-xs text-red-600">${err.message}</p>`;
     showToast(err.message, false);
@@ -188,23 +281,52 @@ document.getElementById("generateAiBtn").onclick = async () => {
   }
 };
 
-// One-Click Log AI Workout -> POST /api/activity/workouts
 async function logAiWorkout() {
   if (!latestAiPlan) return;
   try {
     await apiFetch("/api/activity/workouts", "POST", {
       workout_name: latestAiPlan.workout_title,
       duration_mins: parseInt(latestAiPlan.total_duration_mins) || 30,
-      calories_burned: parseInt(latestAiPlan.estimated_calories) || 200,
+      calories_burned: parseInt(latestAiPlan.estimated_calories) || 220,
     });
-    showToast(`Logged "${latestAiPlan.workout_title}" (+${latestAiPlan.estimated_calories} kcal)!`, true);
+    showToast(`Workout logged & streak updated!`, true);
     loadDashboard();
   } catch (err) {
     showToast(err.message, false);
   }
 }
 
-// Log Manual Workout -> POST /api/activity/workouts
+async function addDietMealCalories(kcal, label) {
+  try {
+    await apiFetch("/api/activity/calories", "POST", {
+      calories_consumed: parseInt(kcal),
+      add_mode: true,
+    });
+    showToast(`+${kcal} kcal (${label}) added to intake!`, true);
+    loadDashboard();
+  } catch (err) {
+    showToast(err.message, false);
+  }
+}
+
+async function adoptAiHabit(title) {
+  try {
+    await apiFetch("/api/wellness/habits", "POST", { title });
+    showToast("Added to your Daily Healthy Habits!", true);
+    loadDashboard();
+  } catch (err) {
+    showToast(err.message, false);
+  }
+}
+
+// Interactive Water Banner Action
+async function dismissWaterBanner(amountMl) {
+  document.getElementById("waterReminderBanner").classList.add("hidden");
+  if (amountMl > 0) await logWater(amountMl);
+}
+window.dismissWaterBanner = dismissWaterBanner;
+
+// Manual Forms
 document.getElementById("workoutForm").onsubmit = async (e) => {
   e.preventDefault();
   try {
@@ -214,35 +336,31 @@ document.getElementById("workoutForm").onsubmit = async (e) => {
       calories_burned: parseInt(document.getElementById("wCalories").value),
     });
     e.target.reset();
-    showToast("Workout saved!", true);
+    showToast("Workout saved & streak updated!", true);
     loadDashboard();
   } catch (err) {
     showToast(err.message, false);
   }
 };
 
-// Log Calories -> POST /api/activity/calories
 document.getElementById("calorieForm").onsubmit = async (e) => {
   e.preventDefault();
   try {
     await apiFetch("/api/activity/calories", "POST", {
       calories_consumed: parseInt(document.getElementById("calInput").value),
+      add_mode: false,
     });
     e.target.reset();
-    showToast("Daily calories updated!", true);
+    showToast("Daily calorie intake updated!", true);
     loadDashboard();
   } catch (err) {
     showToast(err.message, false);
   }
 };
 
-// Log Water (Quick Buttons & Manual Form) -> POST /api/wellness/water
 async function logWater(amountMl) {
   const val = parseInt(amountMl);
-  if (!val || val <= 0) {
-    showToast("Enter a valid water amount in ml", false);
-    return;
-  }
+  if (!val || val <= 0) return;
   try {
     await apiFetch("/api/wellness/water", "POST", { water_ml: val, amount_ml: val });
     showToast(`+${val} ml water logged!`, true);
@@ -260,7 +378,6 @@ document.getElementById("waterForm").onsubmit = async (e) => {
   input.value = "";
 };
 
-// Log Sleep -> POST /api/wellness/sleep
 document.getElementById("sleepForm").onsubmit = async (e) => {
   e.preventDefault();
   try {
@@ -275,7 +392,6 @@ document.getElementById("sleepForm").onsubmit = async (e) => {
   }
 };
 
-// Add & Toggle Habits -> /api/wellness/habits
 document.getElementById("habitForm").onsubmit = async (e) => {
   e.preventDefault();
   try {
@@ -283,7 +399,7 @@ document.getElementById("habitForm").onsubmit = async (e) => {
       title: document.getElementById("habitTitle").value,
     });
     e.target.reset();
-    showToast("New daily habit added!", true);
+    showToast("Daily habit added!", true);
     loadDashboard();
   } catch (err) {
     showToast(err.message, false);
@@ -299,37 +415,41 @@ async function toggleHabit(habitId) {
   }
 }
 
-// Save Profile & Personal Goals -> PUT /api/users/me
 document.getElementById("profileForm").onsubmit = async (e) => {
   e.preventDefault();
   try {
     await apiFetch("/api/users/me", "PUT", {
+      gender: document.getElementById("profGender").value,
       height_cm: parseFloat(document.getElementById("profHeight").value),
       weight_kg: parseFloat(document.getElementById("profWeight").value),
       fitness_goal: document.getElementById("profGoal").value,
       daily_step_target: parseInt(document.getElementById("profSteps").value),
       daily_water_target_ml: parseInt(document.getElementById("profWater").value),
       daily_calorie_target: parseInt(document.getElementById("profCalories").value),
+      bedtime_goal: document.getElementById("profBedtime").value,
+      wake_time_goal: document.getElementById("profWaketime").value,
     });
-    showToast("Profile & primary goal updated!", true);
+    showToast("Profile, sleep schedule & goals saved!", true);
     loadDashboard();
   } catch (err) {
     showToast(err.message, false);
   }
 };
 
-// Wire up Device Motion Sensor & Hourly Water Reminder buttons
-document.getElementById("startSensorBtn").onclick = () => {
-  initStepSensor((liveSteps) => {
-    document.getElementById("actSteps").textContent = liveSteps;
-    document.getElementById("dashSteps").textContent = liveSteps;
-    const target = parseInt(document.getElementById("dashStepTarget").textContent) || 8000;
-    document.getElementById("stepBar").style.width = `${Math.min(100, (liveSteps / target) * 100)}%`;
-  });
-};
+// Initialize Always-On Step Sensor & Automatic Screen-Off Sleep Detector
+startAlwaysOnStepSensor((liveSteps) => {
+  document.getElementById("actSteps").textContent = liveSteps;
+  document.getElementById("dashSteps").textContent = liveSteps;
+  const target = parseInt(document.getElementById("dashStepTarget").textContent) || 8000;
+  document.getElementById("stepBar").style.width = `${Math.min(100, (liveSteps / target) * 100)}%`;
+});
 
-document.getElementById("waterReminderBtn").onclick = () => {
-  enableWaterReminders();
-};
+initAutoSleepTracker(async (autoHours) => {
+  try {
+    await apiFetch("/api/wellness/sleep", "POST", { sleep_hours: autoHours });
+    showToast(`Auto-logged ${autoHours} hrs sleep from screen-off time!`, true);
+    loadDashboard();
+  } catch (_) {}
+});
 
 loadDashboard();

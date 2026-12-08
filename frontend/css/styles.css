@@ -1,7 +1,23 @@
+:root {
+  --primary: #101C2C;
+  --accent: #20D6C7;
+  --secondary: #8AF3DE;
+  --highlight: #D7F36B;
+  --bg-main: #F3F7F8;
+  --card-bg: #FFFFFF;
+  --olive: #343D2D;
+  --moss: #697653;
+  --sage: #6B9080;
+  --mint: #A4C3B2;
+  --sand: #E8E4D5;
+  --cream: #F6F4EA;
+}
+
 body {
+  background-color: var(--bg-main);
+  color: var(--primary);
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  background-color: #F8FAFC;
-  color: #1E293B;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .tab-section {
@@ -19,7 +35,21 @@ body {
 }
 
 .nav-btn.active {
-  background-color: #ECFDF5;
-  color: #059669;
+  background-color: var(--primary);
+  color: #FFFFFF;
   font-weight: 600;
+}
+
+.nav-btn.active .nav-dot {
+  background-color: var(--accent);
+}
+
+/* Custom scrollbar for mobile horizontal lists */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--mint);
+  border-radius: 9999px;
 }
