@@ -2,7 +2,7 @@ import os
 import json
 import re
 from datetime import date, datetime
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from google import genai
 from google.genai import types
 from dotenv import load_dotenv
@@ -12,7 +12,6 @@ from app.auth import get_current_user
 load_dotenv()
 router = APIRouter(prefix="/api/ai", tags=["AI Coach"])
 
-# Curated animated exercise demonstration GIFs mapped by exercise keyword
 EXERCISE_GIFS = {
     "jumping jack": "https://media.giphy.com/media/3o7TKtnuHOHHUjR38Y/giphy.gif",
     "squat": "https://media.giphy.com/media/1qfKN8Dt0CRdCRxz9q/giphy.gif",
@@ -49,9 +48,42 @@ DAY_SPLITS = {
     "Sunday": "Active Recovery & Mindful Stretch",
 }
 
-@router.post("/recommend")
-def generate_daily_plan(user_id: int = Depends(get_current_user), conn=Depends(get_db)):
+def save_plan_for_today(conn, user_id: int, today: date, plan: dict):
+    cursor = conn.cursor()
+    cursor.execute(
+        """INSERT INTO daily_ai_plans (user_id, plan_date, plan_json)
+           VALUES (%s, %s, %s)
+           ON DUPLICATE KEY UPDATE plan_json = %s, created_at = CURRENT_TIMESTAMP""",
+        (user_id, today, json.dumps(plan), json.dumps(plan)),
+    )
+    conn.commit()
+
+@router.get("/today")
+def get_today_plan(user_id: int = Depends(get_current_user), conn=Depends(get_db)):
+    today = date.today()
     cursor = conn.cursor(dictionary=True)
+    cursor.execute("SELECT plan_json FROM daily_ai_plans WHERE user_id=%s AND plan_date=%s", (user_id, today))
+    row = cursor.fetchone()
+    if not row:
+        return {"exists": False, "plan": None}
+    return {"exists": True, "plan": attach_exercise_gifs(json.loads(row["plan_json"]))}
+
+@router.post("/recommend")
+def generate_daily_plan(
+    force_regenerate: bool = Query(False),
+    user_id: int = Depends(get_current_user),
+    conn=Depends(get_db),
+):
+    today = date.today()
+    cursor = conn.cursor(dictionary=True)
+
+    # Return today's saved plan unless force_regenerate=True
+    if not force_regenerate:
+        cursor.execute("SELECT plan_json FROM daily_ai_plans WHERE user_id=%s AND plan_date=%s", (user_id, today))
+        saved = cursor.fetchone()
+        if saved:
+            return attach_exercise_gifs(json.loads(saved["plan_json"]))
+
     cursor.execute(
         "SELECT height_cm, weight_kg, gender, fitness_goal, daily_step_target, daily_calorie_target FROM users WHERE id=%s",
         (user_id,),
@@ -60,7 +92,6 @@ def generate_daily_plan(user_id: int = Depends(get_current_user), conn=Depends(g
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    today = date.today()
     day_name = datetime.now().strftime("%A")
     day_focus = DAY_SPLITS.get(day_name, "Full-Body Conditioning")
 
@@ -81,6 +112,7 @@ def generate_daily_plan(user_id: int = Depends(get_current_user), conn=Depends(g
         - Gender: {user['gender']}, BMI: {bmi} ({user['weight_kg']} kg, {user['height_cm']} cm)
         - Daily Calorie Target: {user['daily_calorie_target']} kcal
         - Current Steps: {act['steps']}, Water: {health['water_ml']} ml, Sleep: {health['sleep_hours']} hrs
+        {"- Note: User requested a fresh alternative variation for today." if force_regenerate else ""}
 
         Return ONLY raw valid JSON:
         {{
@@ -121,33 +153,45 @@ def generate_daily_plan(user_id: int = Depends(get_current_user), conn=Depends(g
                     config=types.GenerateContentConfig(response_mime_type="application/json"),
                 )
                 raw = re.sub(r"^```json\s*|\s*```$", "", response.text.strip())
-                return attach_exercise_gifs(json.loads(raw))
+                plan = attach_exercise_gifs(json.loads(raw))
+                save_plan_for_today(conn, user_id, today, plan)
+                return plan
             except Exception:
                 continue
 
-    # Goal- and Day-Aware Smart Fallback
     cal_target = user["daily_calorie_target"] or 2000
     if goal_key == "weight_loss":
         cal_target = max(1400, cal_target - 300)
     elif goal_key == "muscle_gain":
         cal_target = cal_target + 300
 
-    fallback = {
-        "day_name": day_name,
-        "workout_title": f"{day_name} — {day_focus}",
-        "total_duration_mins": 30,
-        "estimated_calories": 280 if goal_key in ("weight_loss", "endurance") else 220,
-        "exercises": [
+    alt_exercises = (
+        [
+            {"name": "High Knees & Burpees", "sets_reps": "3 sets x 40 sec", "duration_mins": 6},
+            {"name": "Alternating Lunges", "sets_reps": "3 sets x 14 reps/leg", "duration_mins": 8},
+            {"name": "Pike Push-Ups", "sets_reps": "3 sets x 10 reps", "duration_mins": 8},
+            {"name": "Bicycle Crunches & Stretch", "sets_reps": "3 sets x 20 reps", "duration_mins": 8},
+        ]
+        if force_regenerate
+        else [
             {"name": "Jumping Jacks Warm-Up", "sets_reps": "3 sets x 45 sec", "duration_mins": 5},
             {"name": "Bodyweight Squats", "sets_reps": "4 sets x 15 reps", "duration_mins": 8},
             {"name": "Incline or Standard Push-Ups", "sets_reps": "3 sets x 12 reps", "duration_mins": 8},
             {"name": "Mountain Climbers & Plank", "sets_reps": "3 sets x 40 sec", "duration_mins": 9},
-        ],
+        ]
+    )
+
+    fallback = attach_exercise_gifs({
+        "day_name": day_name,
+        "workout_title": f"{day_name} — {day_focus}" + (" (Alt)" if force_regenerate else ""),
+        "total_duration_mins": 30,
+        "estimated_calories": 280 if goal_key in ("weight_loss", "endurance") else 220,
+        "exercises": alt_exercises,
         "diet_plan": {
             "total_calories": cal_target,
             "meals": [
                 {"meal": "Breakfast", "items": "Vegetable oats / 3 egg whites + whole-grain toast", "calories": round(cal_target * 0.25)},
-                {"meal": "Lunch", "items": "2 multigrain rotis / brown rice, dal/grilled protein & cucumber salad", "calories": round(cal_target * 0.35)},
+                {"meal": "Lunch", "items": "2 multigrain rotis / brown rice, dal/grilled protein & salad", "calories": round(cal_target * 0.35)},
                 {"meal": "Evening Snack", "items": "Handful of almonds, green tea & 1 seasonal fruit", "calories": round(cal_target * 0.15)},
                 {"meal": "Dinner", "items": "Stir-fried tofu/paneer or lean protein with steamed veggies", "calories": round(cal_target * 0.25)},
             ],
@@ -159,5 +203,6 @@ def generate_daily_plan(user_id: int = Depends(get_current_user), conn=Depends(g
         ],
         "hydration_tip": "Sip 250–400 ml of water every 2 hours between 6:00 AM and 10:00 PM.",
         "habit_focus": f"Stay consistent with {day_focus} today to extend your active streak!",
-    }
-    return attach_exercise_gifs(fallback)
+    })
+    save_plan_for_today(conn, user_id, today, fallback)
+    return fallback

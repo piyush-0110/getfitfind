@@ -13,6 +13,8 @@ const GOAL_DISPLAY_NAMES = {
   stress_relief: "Stress Relief",
 };
 
+const AI_PLAN_CACHE_KEY = () => `gff_ai_plan_${new Date().toISOString().slice(0, 10)}`;
+
 document.getElementById("todayDateLabel").textContent = new Date().toLocaleDateString("en-US", {
   weekday: "long",
   month: "short",
@@ -181,103 +183,144 @@ async function loadDashboard() {
   }
 }
 
-// Generate Day-Wise AI Workout (with GIFs), Diet Plan & Habits
+// Render & Cache Today's Saved AI Plan
+function renderAiPlan(plan) {
+  if (!plan) return;
+  latestAiPlan = plan;
+  localStorage.setItem(AI_PLAN_CACHE_KEY(), JSON.stringify(plan));
+
+  const btn = document.getElementById("generateAiBtn");
+  if (btn) {
+    btn.textContent = "↻ Regenerate Plan";
+    btn.classList.remove("bg-[#101C2C]", "text-[#D7F36B]");
+    btn.classList.add("bg-[#344E41]", "text-white");
+  }
+
+  const box = document.getElementById("aiPlanBox");
+  const exercisesHtml = (plan.exercises || [])
+    .map(
+      (ex) => `
+      <div class="flex items-center gap-3 p-2.5 rounded-2xl bg-white border border-[#E8E4D5]">
+        <img src="${ex.gif_url}" alt="${ex.name}" class="w-16 h-16 rounded-xl object-cover bg-[#F3F7F8] border border-[#E8E4D5] shrink-0" />
+        <div class="flex-1 min-w-0">
+          <p class="font-bold text-[#101C2C] text-xs md:text-sm truncate">${ex.name}</p>
+          <p class="text-xs text-[#344E41] font-semibold">${ex.sets_reps}</p>
+          <span class="inline-block mt-1 px-2 py-0.5 rounded-md bg-[#20D6C7]/20 text-[#101C2C] text-[10px] font-bold">⏱ ${ex.duration_mins || 5} mins</span>
+        </div>
+      </div>`
+    )
+    .join("");
+
+  const meals = plan.diet_plan?.meals || [];
+  const totalDietCal = plan.diet_plan?.total_calories || 2000;
+  const dietHtml = meals
+    .map(
+      (m) => `
+      <div class="flex items-center justify-between gap-2 py-2 border-b border-[#E8E4D5] last:border-none text-xs">
+        <div>
+          <span class="font-bold text-[#101C2C]">${m.meal}:</span>
+          <span class="text-[#343D2D]">${m.items}</span>
+        </div>
+        <button type="button" onclick="addDietMealCalories(${m.calories}, '${m.meal}')" class="px-2.5 py-1 rounded-lg bg-[#D7F36B] text-[#101C2C] font-bold whitespace-nowrap">
+          +${m.calories} kcal
+        </button>
+      </div>`
+    )
+    .join("");
+
+  const habitsHtml = (plan.suggested_habits || [])
+    .map(
+      (h) => `
+      <div class="flex items-center justify-between gap-2 py-1.5 text-xs">
+        <span class="text-[#343D2D]">• ${h}</span>
+        <button type="button" onclick="adoptAiHabit('${h.replace(/'/g, "\\'")}')" class="px-2.5 py-1 rounded-lg bg-[#101C2C] text-[#20D6C7] font-bold whitespace-nowrap">
+          + Add Habit
+        </button>
+      </div>`
+    )
+    .join("");
+
+  box.innerHTML = `
+    <div class="space-y-4">
+      <!-- Workout Header & Log Button -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E8E4D5]">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-full bg-[#101C2C] text-[#D7F36B] text-[10px] font-bold uppercase">${plan.day_name || "Today"}'s Saved Plan</span>
+            <span class="text-[11px] text-[#697653] font-semibold">Saved for whole day</span>
+          </div>
+          <h3 class="font-extrabold text-[#101C2C] text-base mt-1">${plan.workout_title}</h3>
+          <p class="text-xs text-[#697653]">${plan.total_duration_mins} mins total • ~${plan.estimated_calories} kcal burn</p>
+        </div>
+        <button type="button" onclick="logAiWorkout()" class="px-4 py-2 rounded-xl bg-[#20D6C7] text-[#101C2C] text-xs font-extrabold hover:opacity-90 transition">
+          ✓ Complete & Log Workout
+        </button>
+      </div>
+
+      <!-- Animated Exercise Demos -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">${exercisesHtml}</div>
+
+      <!-- Personalized Diet Plan -->
+      <div class="p-4 rounded-2xl bg-[#F6F4EA] border border-[#E8E4D5]">
+        <div class="flex items-center justify-between mb-2">
+          <h4 class="text-xs font-extrabold text-[#343D2D] uppercase">🥗 Recommended Daily Diet (${totalDietCal} kcal)</h4>
+          <button type="button" onclick="addDietMealCalories(${totalDietCal}, 'Full Day Diet')" class="px-3 py-1 rounded-lg bg-[#344E41] text-white text-[11px] font-bold">
+            Auto-Log Full Diet
+          </button>
+        </div>
+        ${dietHtml}
+      </div>
+
+      <!-- AI Suggested Habits -->
+      <div class="p-4 rounded-2xl bg-white border border-[#E8E4D5]">
+        <h4 class="text-xs font-extrabold text-[#101C2C] uppercase mb-1.5">✨ AI Suggested Daily Habits</h4>
+        ${habitsHtml}
+      </div>
+    </div>
+  `;
+}
+
+async function loadSavedAiPlan() {
+  const cached = localStorage.getItem(AI_PLAN_CACHE_KEY());
+  if (cached) {
+    try {
+      renderAiPlan(JSON.parse(cached));
+    } catch (_) {}
+  }
+  try {
+    const res = await apiFetch("/api/ai/today");
+    if (res.exists && res.plan) {
+      renderAiPlan(res.plan);
+    }
+  } catch (_) {}
+}
+
+// Generate or Regenerate Day-Wise AI Workout (with GIFs), Diet Plan & Habits
 document.getElementById("generateAiBtn").onclick = async () => {
   const btn = document.getElementById("generateAiBtn");
   const box = document.getElementById("aiPlanBox");
+  const isRegenerating = Boolean(latestAiPlan);
   btn.disabled = true;
-  btn.textContent = "Generating...";
-  box.innerHTML = `<p class="text-xs text-[#697653]">Creating your day-wise animated workout, diet, and habit plan...</p>`;
+  btn.textContent = isRegenerating ? "Regenerating..." : "Generating...";
+  box.innerHTML = `<p class="text-xs text-[#697653]">${
+    isRegenerating
+      ? "Creating a fresh alternative workout, diet & habit variation for today..."
+      : "Creating and saving today's workout, diet, and habit plan..."
+  }</p>`;
 
   try {
-    const plan = await apiFetch("/api/ai/recommend", "POST");
-    latestAiPlan = plan;
-
-    const exercisesHtml = (plan.exercises || [])
-      .map(
-        (ex) => `
-        <div class="flex items-center gap-3 p-2.5 rounded-2xl bg-white border border-[#E8E4D5]">
-          <img src="${ex.gif_url}" alt="${ex.name}" class="w-16 h-16 rounded-xl object-cover bg-[#F3F7F8] border border-[#E8E4D5] shrink-0" />
-          <div class="flex-1 min-w-0">
-            <p class="font-bold text-[#101C2C] text-xs md:text-sm truncate">${ex.name}</p>
-            <p class="text-xs text-[#344E41] font-semibold">${ex.sets_reps}</p>
-            <span class="inline-block mt-1 px-2 py-0.5 rounded-md bg-[#20D6C7]/20 text-[#101C2C] text-[10px] font-bold">⏱ ${ex.duration_mins || 5} mins</span>
-          </div>
-        </div>`
-      )
-      .join("");
-
-    const meals = plan.diet_plan?.meals || [];
-    const totalDietCal = plan.diet_plan?.total_calories || 2000;
-    const dietHtml = meals
-      .map(
-        (m) => `
-        <div class="flex items-center justify-between gap-2 py-2 border-b border-[#E8E4D5] last:border-none text-xs">
-          <div>
-            <span class="font-bold text-[#101C2C]">${m.meal}:</span>
-            <span class="text-[#343D2D]">${m.items}</span>
-          </div>
-          <button type="button" onclick="addDietMealCalories(${m.calories}, '${m.meal}')" class="px-2.5 py-1 rounded-lg bg-[#D7F36B] text-[#101C2C] font-bold whitespace-nowrap">
-            +${m.calories} kcal
-          </button>
-        </div>`
-      )
-      .join("");
-
-    const habitsHtml = (plan.suggested_habits || [])
-      .map(
-        (h) => `
-        <div class="flex items-center justify-between gap-2 py-1.5 text-xs">
-          <span class="text-[#343D2D]">• ${h}</span>
-          <button type="button" onclick="adoptAiHabit('${h.replace(/'/g, "\\'")}')" class="px-2.5 py-1 rounded-lg bg-[#101C2C] text-[#20D6C7] font-bold whitespace-nowrap">
-            + Add Habit
-          </button>
-        </div>`
-      )
-      .join("");
-
-    box.innerHTML = `
-      <div class="space-y-4">
-        <!-- Workout Header & Log Button -->
-        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E8E4D5]">
-          <div>
-            <span class="px-2.5 py-0.5 rounded-full bg-[#101C2C] text-[#D7F36B] text-[10px] font-bold uppercase">${plan.day_name || "Today"}'s Routine</span>
-            <h3 class="font-extrabold text-[#101C2C] text-base mt-1">${plan.workout_title}</h3>
-            <p class="text-xs text-[#697653]">${plan.total_duration_mins} mins total • ~${plan.estimated_calories} kcal burn</p>
-          </div>
-          <button type="button" onclick="logAiWorkout()" class="px-4 py-2 rounded-xl bg-[#20D6C7] text-[#101C2C] text-xs font-extrabold hover:opacity-90 transition">
-            ✓ Complete & Log Workout
-          </button>
-        </div>
-
-        <!-- Animated Exercise Demos -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">${exercisesHtml}</div>
-
-        <!-- Personalized Diet Plan -->
-        <div class="p-4 rounded-2xl bg-[#F6F4EA] border border-[#E8E4D5]">
-          <div class="flex items-center justify-between mb-2">
-            <h4 class="text-xs font-extrabold text-[#343D2D] uppercase">🥗 Recommended Daily Diet (${totalDietCal} kcal)</h4>
-            <button type="button" onclick="addDietMealCalories(${totalDietCal}, 'Full Day Diet')" class="px-3 py-1 rounded-lg bg-[#344E41] text-white text-[11px] font-bold">
-              Auto-Log Full Diet
-            </button>
-          </div>
-          ${dietHtml}
-        </div>
-
-        <!-- AI Suggested Habits -->
-        <div class="p-4 rounded-2xl bg-white border border-[#E8E4D5]">
-          <h4 class="text-xs font-extrabold text-[#101C2C] uppercase mb-1.5">✨ AI Suggested Daily Habits</h4>
-          ${habitsHtml}
-        </div>
-      </div>
-    `;
-    showToast("Today's workout, diet & habit plan is ready!", true);
+    const plan = await apiFetch(`/api/ai/recommend?force_regenerate=${isRegenerating}`, "POST");
+    renderAiPlan(plan);
+    showToast(
+      isRegenerating ? "Today's plan regenerated & saved!" : "Today's plan generated & saved for the whole day!",
+      true
+    );
   } catch (err) {
     box.innerHTML = `<p class="text-xs text-red-600">${err.message}</p>`;
     showToast(err.message, false);
+    btn.textContent = isRegenerating ? "↻ Regenerate Plan" : "Generate Today's Plan";
   } finally {
     btn.disabled = false;
-    btn.textContent = "Generate Today's Plan";
   }
 };
 
@@ -458,3 +501,4 @@ initAutoSleepTracker(async (autoHours) => {
 });
 
 loadDashboard();
+loadSavedAiPlan();
