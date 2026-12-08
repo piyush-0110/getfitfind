@@ -362,8 +362,13 @@ async function logWater(amountMl) {
   const val = parseInt(amountMl);
   if (!val || val <= 0) return;
   try {
-    await apiFetch("/api/wellness/water", "POST", { water_ml: val, amount_ml: val });
-    showToast(`+${val} ml water logged!`, true);
+    const res = await apiFetch("/api/wellness/water", "POST", { water_ml: val, amount_ml: val });
+    const updatedTotal = res.water_ml ?? val;
+    document.getElementById("dashWater").textContent = updatedTotal;
+    document.getElementById("healthWater").textContent = updatedTotal;
+    const target = parseInt(document.getElementById("dashWaterTarget").textContent) || 2500;
+    document.getElementById("waterBar").style.width = `${Math.min(100, (updatedTotal / target) * 100)}%`;
+    showToast(`+${val} ml logged (Total: ${updatedTotal} ml)!`, true);
     loadDashboard();
   } catch (err) {
     showToast(err.message, false);
