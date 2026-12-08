@@ -76,6 +76,7 @@ async function loadDashboard() {
     const todayWell = wellness.today || wellness || {};
 
     const steps = todayAct.steps || 0;
+    if (typeof setInitialSteps === "function") setInitialSteps(steps);
     const calIn = todayAct.calories_consumed || 0;
     const calBurn = todayAct.calories_burned || 0;
     const water = todayWell.water_ml || 0;
@@ -243,7 +244,6 @@ async function logWater(amountMl) {
     return;
   }
   try {
-    // Sends water_ml (or change key to amount_ml if /docs shows amount_ml)
     await apiFetch("/api/wellness/water", "POST", { water_ml: val, amount_ml: val });
     showToast(`+${val} ml water logged!`, true);
     loadDashboard();
@@ -316,6 +316,20 @@ document.getElementById("profileForm").onsubmit = async (e) => {
   } catch (err) {
     showToast(err.message, false);
   }
+};
+
+// Wire up Device Motion Sensor & Hourly Water Reminder buttons
+document.getElementById("startSensorBtn").onclick = () => {
+  initStepSensor((liveSteps) => {
+    document.getElementById("actSteps").textContent = liveSteps;
+    document.getElementById("dashSteps").textContent = liveSteps;
+    const target = parseInt(document.getElementById("dashStepTarget").textContent) || 8000;
+    document.getElementById("stepBar").style.width = `${Math.min(100, (liveSteps / target) * 100)}%`;
+  });
+};
+
+document.getElementById("waterReminderBtn").onclick = () => {
+  enableWaterReminders();
 };
 
 loadDashboard();
