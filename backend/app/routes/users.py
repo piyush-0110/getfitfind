@@ -2,7 +2,7 @@ import os
 import re
 import random
 import requests
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -44,40 +44,48 @@ def send_otp_via_brevo(to_email: str, otp: str) -> tuple[bool, str]:
     sender_email = os.getenv("BREVO_SENDER_EMAIL", "").strip()
     if not api_key or not sender_email:
         return False, "BREVO_API_KEY or BREVO_SENDER_EMAIL missing"
-
     try:
         resp = requests.post(
             "https://api.brevo.com/v3/smtp/email",
-            headers={
-                "accept": "application/json",
-                "api-key": api_key,
-                "content-type": "application/json",
-            },
+            headers={"accept": "application/json", "api-key": api_key, "content-type": "application/json"},
             json={
                 "sender": {"name": "GetFitFind Security", "email": sender_email},
                 "to": [{"email": to_email}],
                 "subject": f"{otp} is your GetFitFind Password Reset OTP",
-                "htmlContent": f"""
-                <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
-                  <h2 style="color:#10b981;margin-top:0;">GetFitFind Password Reset</h2>
-                  <p>Use the 6-digit verification code below to reset your password. It expires in <strong>10 minutes</strong>.</p>
-                  <div style="font-size:28px;font-weight:bold;letter-spacing:6px;background:#f1f5f9;padding:14px;text-align:center;border-radius:8px;color:#0f172a;">
-                    {otp}
-                  </div>
-                  <p style="font-size:12px;color:#64748b;margin-top:16px;">If you did not request this, you can safely ignore this email.</p>
-                </div>
-                """,
+                "htmlContent": f"<h2>GetFitFind OTP: <strong>{otp}</strong></h2><p>Valid for 10 minutes.</p>",
             },
             timeout=10,
         )
-        if resp.status_code in (200, 201, 202):
-            return True, "Sent"
-        return False, f"Brevo error {resp.status_code}: {resp.text}"
+        return (resp.status_code in (200, 201, 202)), resp.text
     except Exception as e:
         return False, str(e)
 
+def update_user_streak(conn, user_id: int):
+    cursor = conn.cursor(dictionary=True)
+    cursor.execute("SELECT current_streak, last_active_date FROM users WHERE id = %s", (user_id,))
+    row = cursor.fetchone()
+    if not row:
+        return
+    today = date.today()
+    last = row["last_active_date"]
+    streak = row["current_streak"] or 0
+
+    if last == today:
+        return
+    elif last == today - timedelta(days=1):
+        streak += 1
+    else:
+        streak = 1
+
+    cursor.execute(
+        "UPDATE users SET current_streak = %s, last_active_date = %s WHERE id = %s",
+        (streak, today, user_id),
+    )
+    conn.commit()
+
 class RegisterRequest(BaseModel):
     full_name: str
+    gender: str = "prefer_not_to_say"
     email: Optional[str] = None
     country_code: Optional[str] = "+91"
     phone: Optional[str] = None
@@ -101,16 +109,18 @@ class ResetPasswordRequest(BaseModel):
 class UpdateGoalsRequest(BaseModel):
     height_cm: float
     weight_kg: float
+    gender: Optional[str] = "prefer_not_to_say"
     fitness_goal: str
     daily_step_target: int
     daily_water_target_ml: int
     daily_calorie_target: int
+    bedtime_goal: Optional[str] = "22:30"
+    wake_time_goal: Optional[str] = "06:30"
 
 @router.post("/register")
 def register(data: RegisterRequest, conn=Depends(get_db)):
     email_val = clean_email(data.email)
     phone_val = format_and_validate_phone(data.country_code, data.phone)
-
     if not email_val and not phone_val:
         raise HTTPException(status_code=400, detail="Provide an email address, a mobile number, or both")
 
@@ -126,9 +136,9 @@ def register(data: RegisterRequest, conn=Depends(get_db)):
 
     hashed = hash_password(data.password)
     cursor.execute(
-        """INSERT INTO users (full_name, email, phone, password_hash, height_cm, weight_kg, fitness_goal)
-           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-        (data.full_name.strip(), email_val, phone_val, hashed, data.height_cm, data.weight_kg, data.fitness_goal),
+        """INSERT INTO users (full_name, gender, email, phone, password_hash, height_cm, weight_kg, fitness_goal, current_streak, last_active_date)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 1, %s)""",
+        (data.full_name.strip(), data.gender, email_val, phone_val, hashed, data.height_cm, data.weight_kg, data.fitness_goal, date.today()),
     )
     conn.commit()
     user_id = cursor.lastrowid
@@ -141,10 +151,8 @@ def login(data: LoginRequest, conn=Depends(get_db)):
     cursor = conn.cursor(dictionary=True)
     cursor.execute("SELECT * FROM users WHERE email = %s OR phone = %s", (ident, ident))
     user = cursor.fetchone()
-
     if not user or not verify_password(data.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email/mobile or password")
-
     token = create_access_token(user["id"], user["email"] or user["phone"])
     return {"access_token": token, "user_id": user["id"], "full_name": user["full_name"]}
 
@@ -152,58 +160,43 @@ def login(data: LoginRequest, conn=Depends(get_db)):
 def send_reset_otp(data: SendOtpRequest, conn=Depends(get_db)):
     ident = data.identifier.strip().lower()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("SELECT id, email, phone FROM users WHERE email = %s OR phone = %s", (ident, ident))
+    cursor.execute("SELECT id, email FROM users WHERE email = %s OR phone = %s", (ident, ident))
     user = cursor.fetchone()
     if not user:
         raise HTTPException(status_code=404, detail="No account found with that email or mobile number")
 
     otp = f"{random.randint(100000, 999999)}"
     expires = datetime.utcnow() + timedelta(minutes=10)
-
     cursor.execute("UPDATE password_otps SET used = TRUE WHERE identifier = %s", (ident,))
-    cursor.execute(
-        "INSERT INTO password_otps (identifier, otp_code, expires_at) VALUES (%s, %s, %s)",
-        (ident, otp, expires),
-    )
+    cursor.execute("INSERT INTO password_otps (identifier, otp_code, expires_at) VALUES (%s, %s, %s)", (ident, otp, expires))
     conn.commit()
 
     if user.get("email"):
-        sent, err_detail = send_otp_via_brevo(user["email"], otp)
+        sent, _ = send_otp_via_brevo(user["email"], otp)
         if sent:
-            return {"message": f"6-digit OTP sent to {user['email']}! Check Inbox/Spam.", "demo_otp": None}
-        # Fallback if Brevo key isn't configured yet or account only has a phone number
-        return {"message": f"OTP generated: {otp} (Email delivery note: {err_detail})", "demo_otp": otp}
-
-    return {"message": f"Mobile-only account OTP: {otp}", "demo_otp": otp}
+            return {"message": f"6-digit OTP sent to {user['email']}!", "demo_otp": None}
+    return {"message": f"Your verification OTP is: {otp}", "demo_otp": otp}
 
 @router.post("/reset-password")
 def reset_password(data: ResetPasswordRequest, conn=Depends(get_db)):
     if len(data.new_password) < 6:
         raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
-
     ident = data.identifier.strip().lower()
-    otp = data.otp_code.strip()
     cursor = conn.cursor(dictionary=True)
-
     cursor.execute(
-        """SELECT id, expires_at FROM password_otps
-           WHERE identifier = %s AND otp_code = %s AND used = FALSE
-           ORDER BY id DESC LIMIT 1""",
-        (ident, otp),
+        "SELECT id, expires_at FROM password_otps WHERE identifier = %s AND otp_code = %s AND used = FALSE ORDER BY id DESC LIMIT 1",
+        (ident, data.otp_code.strip()),
     )
     record = cursor.fetchone()
-    if not record:
-        raise HTTPException(status_code=400, detail="Invalid OTP code")
-    if record["expires_at"] < datetime.utcnow():
-        raise HTTPException(status_code=400, detail="OTP has expired. Request a new code.")
+    if not record or record["expires_at"] < datetime.utcnow():
+        raise HTTPException(status_code=400, detail="Invalid or expired OTP code")
 
     cursor.execute("SELECT id FROM users WHERE email = %s OR phone = %s", (ident, ident))
     user = cursor.fetchone()
     if not user:
-        raise HTTPException(status_code=404, detail="User account not found")
+        raise HTTPException(status_code=404, detail="User not found")
 
-    hashed = hash_password(data.new_password)
-    cursor.execute("UPDATE users SET password_hash = %s WHERE id = %s", (hashed, user["id"]))
+    cursor.execute("UPDATE users SET password_hash = %s WHERE id = %s", (hash_password(data.new_password), user["id"]))
     cursor.execute("UPDATE password_otps SET used = TRUE WHERE id = %s", (record["id"],))
     conn.commit()
     return {"message": "OTP verified! Password updated successfully."}
@@ -212,8 +205,9 @@ def reset_password(data: ResetPasswordRequest, conn=Depends(get_db)):
 def get_profile(user_id: int = Depends(get_current_user), conn=Depends(get_db)):
     cursor = conn.cursor(dictionary=True)
     cursor.execute(
-        """SELECT id, full_name, email, phone, height_cm, weight_kg, fitness_goal,
-                  daily_step_target, daily_water_target_ml, daily_calorie_target
+        """SELECT id, full_name, gender, email, phone, height_cm, weight_kg, fitness_goal,
+                  daily_step_target, daily_water_target_ml, daily_calorie_target,
+                  current_streak, bedtime_goal, wake_time_goal
            FROM users WHERE id = %s""",
         (user_id,),
     )
@@ -229,14 +223,64 @@ def update_profile(data: UpdateGoalsRequest, user_id: int = Depends(get_current_
     cursor = conn.cursor()
     cursor.execute(
         """UPDATE users
-           SET height_cm=%s, weight_kg=%s, fitness_goal=%s,
-               daily_step_target=%s, daily_water_target_ml=%s, daily_calorie_target=%s
+           SET height_cm=%s, weight_kg=%s, gender=%s, fitness_goal=%s,
+               daily_step_target=%s, daily_water_target_ml=%s, daily_calorie_target=%s,
+               bedtime_goal=%s, wake_time_goal=%s
            WHERE id=%s""",
         (
-            data.height_cm, data.weight_kg, data.fitness_goal,
+            data.height_cm, data.weight_kg, data.gender, data.fitness_goal,
             data.daily_step_target, data.daily_water_target_ml, data.daily_calorie_target,
-            user_id,
+            data.bedtime_goal, data.wake_time_goal, user_id,
         ),
     )
     conn.commit()
-    return {"message": "Profile and goals updated"}
+    return {"message": "Profile, schedule, and goals updated"}
+
+@router.get("/leaderboard")
+def get_leaderboard(user_id: int = Depends(get_current_user), conn=Depends(get_db)):
+    today = date.today()
+    cursor = conn.cursor(dictionary=True)
+    cursor.execute(
+        """
+        SELECT
+            u.id,
+            u.full_name,
+            u.fitness_goal,
+            COALESCE(u.current_streak, 0) AS streak,
+            COALESCE(da.steps, 0) AS today_steps,
+            COALESCE(da.calories_burned, 0) AS today_burned,
+            COALESCE(hl.water_ml, 0) AS today_water,
+            (
+                COALESCE(da.steps, 0) / 10
+                + COALESCE(da.calories_burned, 0) * 2
+                + COALESCE(hl.water_ml, 0) / 25
+                + COALESCE(u.current_streak, 0) * 100
+            ) AS score
+        FROM users u
+        LEFT JOIN daily_activity da ON u.id = da.user_id AND da.log_date = %s
+        LEFT JOIN health_logs hl ON u.id = hl.user_id AND hl.log_date = %s
+        ORDER BY score DESC, today_steps DESC
+        """,
+        (today, today),
+    )
+    rows = cursor.fetchall()
+    ranked = []
+    my_rank = None
+    for idx, r in enumerate(rows, start=1):
+        entry = {
+            "rank": idx,
+            "user_id": r["id"],
+            "full_name": r["full_name"],
+            "fitness_goal": r["fitness_goal"],
+            "streak": int(r["streak"]),
+            "today_steps": int(r["today_steps"]),
+            "today_burned": int(r["today_burned"]),
+            "today_water": int(r["today_water"]),
+            "score": round(float(r["score"])),
+            "is_me": r["id"] == user_id,
+        }
+        if r["id"] == user_id:
+            my_rank = entry
+        ranked.append(entry)
+
+    return {"my_rank": my_rank, "total_users": len(ranked), "leaderboard": ranked}
