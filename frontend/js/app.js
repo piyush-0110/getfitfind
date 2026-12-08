@@ -203,18 +203,6 @@ async function logAiWorkout() {
   }
 }
 
-// Steps +500 -> POST /api/activity/steps
-document.getElementById("add500StepsBtn").onclick = async () => {
-  try {
-    const current = parseInt(document.getElementById("actSteps").textContent) || 0;
-    await apiFetch("/api/activity/steps", "POST", { steps: current + 500 });
-    showToast("+500 steps added!", true);
-    loadDashboard();
-  } catch (err) {
-    showToast(err.message, false);
-  }
-};
-
 // Log Manual Workout -> POST /api/activity/workouts
 document.getElementById("workoutForm").onsubmit = async (e) => {
   e.preventDefault();
@@ -247,16 +235,30 @@ document.getElementById("calorieForm").onsubmit = async (e) => {
   }
 };
 
-// Log Water -> POST /api/wellness/water
+// Log Water (Quick Buttons & Manual Form) -> POST /api/wellness/water
 async function logWater(amountMl) {
+  const val = parseInt(amountMl);
+  if (!val || val <= 0) {
+    showToast("Enter a valid water amount in ml", false);
+    return;
+  }
   try {
-    await apiFetch("/api/wellness/water", "POST", { water_ml: amountMl });
-    showToast(`+${amountMl} ml water logged!`, true);
+    // Sends water_ml (or change key to amount_ml if /docs shows amount_ml)
+    await apiFetch("/api/wellness/water", "POST", { water_ml: val, amount_ml: val });
+    showToast(`+${val} ml water logged!`, true);
     loadDashboard();
   } catch (err) {
     showToast(err.message, false);
   }
 }
+window.logWater = logWater;
+
+document.getElementById("waterForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("customWaterInput");
+  await logWater(input.value);
+  input.value = "";
+};
 
 // Log Sleep -> POST /api/wellness/sleep
 document.getElementById("sleepForm").onsubmit = async (e) => {

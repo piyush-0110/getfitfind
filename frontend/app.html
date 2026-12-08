@@ -93,11 +93,10 @@
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="text-base font-bold text-slate-800">Step Counter (Device Motion Sensor)</h2>
-              <p class="text-xs text-slate-500">Walk with your phone open or test manually on desktop.</p>
+              <p class="text-xs text-slate-500">Steps are tracked automatically using your device motion sensor.</p>
             </div>
             <div class="flex gap-2">
-              <button id="startSensorBtn" class="px-3.5 py-2 rounded-xl bg-emerald-500 text-white text-xs font-semibold">Enable Motion Sensor</button>
-              <button id="add500StepsBtn" class="px-3.5 py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">+500 Steps</button>
+              <button id="startSensorBtn" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold transition">Enable Motion Sensor</button>
             </div>
           </div>
           <p class="text-3xl font-bold text-emerald-600 mt-4"><span id="actSteps">0</span> <span class="text-sm font-normal text-slate-400">steps today</span></p>
@@ -112,14 +111,14 @@
               <input type="number" id="wDuration" placeholder="Duration (mins)" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
               <input type="number" id="wCalories" placeholder="Calories burned" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
             </div>
-            <button type="submit" class="w-full py-2 rounded-xl bg-emerald-500 text-white text-xs font-semibold">Save Workout</button>
+            <button type="submit" class="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold transition">Save Workout</button>
           </form>
 
           <!-- Log Calories -->
           <form id="calorieForm" class="bg-white p-6 rounded-2xl border border-slate-200 space-y-3">
             <h3 class="text-base font-bold text-slate-800">Daily Calorie Intake</h3>
             <input type="number" id="calInput" placeholder="Total kcal consumed today" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
-            <button type="submit" class="w-full py-2 rounded-xl bg-amber-500 text-white text-xs font-semibold">Update Calories</button>
+            <button type="submit" class="w-full py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold transition">Update Calories</button>
           </form>
         </div>
 
@@ -140,10 +139,14 @@
             </div>
             <p class="text-3xl font-bold text-teal-600"><span id="healthWater">0</span> ml</p>
             <div class="flex gap-2">
-              <button onclick="logWater(250)" class="flex-1 py-2 rounded-xl bg-teal-500 text-white text-xs font-semibold">+250 ml</button>
-              <button onclick="logWater(500)" class="flex-1 py-2 rounded-xl bg-teal-500 text-white text-xs font-semibold">+500 ml</button>
-              <button onclick="logWater(1000)" class="flex-1 py-2 rounded-xl bg-teal-500 text-white text-xs font-semibold">+1000 ml</button>
+              <button type="button" onclick="logWater(250)" class="flex-1 py-2 rounded-xl bg-teal-500 hover:bg-teal-600 text-white text-xs font-semibold transition">+250 ml</button>
+              <button type="button" onclick="logWater(500)" class="flex-1 py-2 rounded-xl bg-teal-500 hover:bg-teal-600 text-white text-xs font-semibold transition">+500 ml</button>
+              <button type="button" onclick="logWater(1000)" class="flex-1 py-2 rounded-xl bg-teal-500 hover:bg-teal-600 text-white text-xs font-semibold transition">+1000 ml</button>
             </div>
+            <form id="waterForm" class="flex gap-2 pt-1">
+              <input type="number" id="customWaterInput" min="10" max="5000" placeholder="Custom amount (ml)" required class="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
+              <button type="submit" class="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition">Add Water</button>
+            </form>
           </div>
 
           <!-- Sleep Tracker -->
@@ -151,7 +154,7 @@
             <h3 class="text-base font-bold text-slate-800">Sleep Duration</h3>
             <p class="text-sm text-slate-500">Logged today: <strong id="healthSleep">0</strong> hrs</p>
             <input type="number" step="0.5" id="sleepInput" placeholder="Hours slept (e.g. 7.5)" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
-            <button type="submit" class="w-full py-2 rounded-xl bg-emerald-500 text-white text-xs font-semibold">Save Sleep</button>
+            <button type="submit" class="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold transition">Save Sleep</button>
           </form>
         </div>
 
@@ -160,7 +163,7 @@
           <h3 class="text-base font-bold text-slate-800">Daily Healthy Habits</h3>
           <form id="habitForm" class="flex gap-2">
             <input type="text" id="habitTitle" placeholder="New habit (e.g. 15 min stretching, No sugar)" required class="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm" />
-            <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-500 text-white text-xs font-semibold">Add Habit</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold transition">Add Habit</button>
           </form>
           <ul id="habitList" class="divide-y divide-slate-100"></ul>
         </div>
@@ -229,7 +232,7 @@
             </div>
           </div>
           <div class="flex gap-3 pt-2">
-            <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-500 text-white text-xs font-semibold">Save Changes</button>
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold transition">Save Changes</button>
             <button type="button" id="logoutBtnMobile" class="md:hidden px-5 py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">Sign Out</button>
           </div>
         </form>
