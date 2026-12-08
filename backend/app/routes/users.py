@@ -1,4 +1,8 @@
+import os
 import re
+import random
+import requests
+from datetime import datetime, timedelta
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -35,6 +39,43 @@ def clean_email(email: Optional[str]) -> Optional[str]:
         raise HTTPException(status_code=400, detail="Please enter a valid email address")
     return val
 
+def send_otp_via_brevo(to_email: str, otp: str) -> tuple[bool, str]:
+    api_key = os.getenv("BREVO_API_KEY", "").strip()
+    sender_email = os.getenv("BREVO_SENDER_EMAIL", "").strip()
+    if not api_key or not sender_email:
+        return False, "BREVO_API_KEY or BREVO_SENDER_EMAIL missing"
+
+    try:
+        resp = requests.post(
+            "https://api.brevo.com/v3/smtp/email",
+            headers={
+                "accept": "application/json",
+                "api-key": api_key,
+                "content-type": "application/json",
+            },
+            json={
+                "sender": {"name": "GetFitFind Security", "email": sender_email},
+                "to": [{"email": to_email}],
+                "subject": f"{otp} is your GetFitFind Password Reset OTP",
+                "htmlContent": f"""
+                <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+                  <h2 style="color:#10b981;margin-top:0;">GetFitFind Password Reset</h2>
+                  <p>Use the 6-digit verification code below to reset your password. It expires in <strong>10 minutes</strong>.</p>
+                  <div style="font-size:28px;font-weight:bold;letter-spacing:6px;background:#f1f5f9;padding:14px;text-align:center;border-radius:8px;color:#0f172a;">
+                    {otp}
+                  </div>
+                  <p style="font-size:12px;color:#64748b;margin-top:16px;">If you did not request this, you can safely ignore this email.</p>
+                </div>
+                """,
+            },
+            timeout=10,
+        )
+        if resp.status_code in (200, 201, 202):
+            return True, "Sent"
+        return False, f"Brevo error {resp.status_code}: {resp.text}"
+    except Exception as e:
+        return False, str(e)
+
 class RegisterRequest(BaseModel):
     full_name: str
     email: Optional[str] = None
@@ -46,11 +87,15 @@ class RegisterRequest(BaseModel):
     fitness_goal: str = "general_fitness"
 
 class LoginRequest(BaseModel):
-    identifier: str  # Email or full mobile number (e.g. +919876543210)
+    identifier: str
     password: str
+
+class SendOtpRequest(BaseModel):
+    identifier: str
 
 class ResetPasswordRequest(BaseModel):
     identifier: str
+    otp_code: str
     new_password: str
 
 class UpdateGoalsRequest(BaseModel):
@@ -103,21 +148,65 @@ def login(data: LoginRequest, conn=Depends(get_db)):
     token = create_access_token(user["id"], user["email"] or user["phone"])
     return {"access_token": token, "user_id": user["id"], "full_name": user["full_name"]}
 
-@router.post("/reset-password")
-def reset_password(data: ResetPasswordRequest, conn=Depends(get_db)):
-    if len(data.new_password) < 6:
-        raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
+@router.post("/send-otp")
+def send_reset_otp(data: SendOtpRequest, conn=Depends(get_db)):
     ident = data.identifier.strip().lower()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("SELECT id FROM users WHERE email = %s OR phone = %s", (ident, ident))
+    cursor.execute("SELECT id, email, phone FROM users WHERE email = %s OR phone = %s", (ident, ident))
     user = cursor.fetchone()
     if not user:
         raise HTTPException(status_code=404, detail="No account found with that email or mobile number")
 
+    otp = f"{random.randint(100000, 999999)}"
+    expires = datetime.utcnow() + timedelta(minutes=10)
+
+    cursor.execute("UPDATE password_otps SET used = TRUE WHERE identifier = %s", (ident,))
+    cursor.execute(
+        "INSERT INTO password_otps (identifier, otp_code, expires_at) VALUES (%s, %s, %s)",
+        (ident, otp, expires),
+    )
+    conn.commit()
+
+    if user.get("email"):
+        sent, err_detail = send_otp_via_brevo(user["email"], otp)
+        if sent:
+            return {"message": f"6-digit OTP sent to {user['email']}! Check Inbox/Spam.", "demo_otp": None}
+        # Fallback if Brevo key isn't configured yet or account only has a phone number
+        return {"message": f"OTP generated: {otp} (Email delivery note: {err_detail})", "demo_otp": otp}
+
+    return {"message": f"Mobile-only account OTP: {otp}", "demo_otp": otp}
+
+@router.post("/reset-password")
+def reset_password(data: ResetPasswordRequest, conn=Depends(get_db)):
+    if len(data.new_password) < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
+
+    ident = data.identifier.strip().lower()
+    otp = data.otp_code.strip()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute(
+        """SELECT id, expires_at FROM password_otps
+           WHERE identifier = %s AND otp_code = %s AND used = FALSE
+           ORDER BY id DESC LIMIT 1""",
+        (ident, otp),
+    )
+    record = cursor.fetchone()
+    if not record:
+        raise HTTPException(status_code=400, detail="Invalid OTP code")
+    if record["expires_at"] < datetime.utcnow():
+        raise HTTPException(status_code=400, detail="OTP has expired. Request a new code.")
+
+    cursor.execute("SELECT id FROM users WHERE email = %s OR phone = %s", (ident, ident))
+    user = cursor.fetchone()
+    if not user:
+        raise HTTPException(status_code=404, detail="User account not found")
+
     hashed = hash_password(data.new_password)
     cursor.execute("UPDATE users SET password_hash = %s WHERE id = %s", (hashed, user["id"]))
+    cursor.execute("UPDATE password_otps SET used = TRUE WHERE id = %s", (record["id"],))
     conn.commit()
-    return {"message": "Password reset successful! You can now sign in."}
+    return {"message": "OTP verified! Password updated successfully."}
 
 @router.get("/me")
 def get_profile(user_id: int = Depends(get_current_user), conn=Depends(get_db)):
