@@ -1,15 +1,31 @@
 {
-  "name": "GetFitFind - AI Fitness & Wellness",
+  "name": "GetFitFind — AI Fitness & Wellness Coach",
   "short_name": "GetFitFind",
+  "description": "AI-powered daily workout, diet, hydration, sleep, and step tracker.",
   "start_url": "/index.html",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#F8FAFC",
-  "theme_color": "#10B981",
+  "orientation": "portrait",
+  "background_color": "#F3F7F8",
+  "theme_color": "#101C2C",
   "icons": [
     {
-      "src": "https://cdn-icons-png.flaticon.com/512/2964/2964514.png",
+      "src": "/icons/logo.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Today's AI Plan",
+      "short_name": "AI Plan",
+      "url": "/app.html"
+    },
+    {
+      "name": "Privacy Policy",
+      "short_name": "Privacy",
+      "url": "/privacy.html"
     }
   ]
 }

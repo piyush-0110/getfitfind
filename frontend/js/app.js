@@ -502,3 +502,24 @@ initAutoSleepTracker(async (autoHours) => {
 
 loadDashboard();
 loadSavedAiPlan();
+// Native PWA Install Prompt Handler
+let deferredInstallPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  ["installPwaBtnMobile", "installPwaBtnDesktop"].forEach((btnId) => {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    btn.classList.remove("hidden");
+    btn.onclick = async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice.outcome === "accepted") {
+        document.getElementById("installPwaBtnMobile")?.classList.add("hidden");
+        document.getElementById("installPwaBtnDesktop")?.classList.add("hidden");
+      }
+      deferredInstallPrompt = null;
+    };
+  });
+});
