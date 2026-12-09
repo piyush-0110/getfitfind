@@ -1,13 +1,14 @@
 import json
-from pywebpush import webpush, WebPushException
 import os
 import re
 import random
+import hmac
 import requests
 from datetime import datetime, timedelta, date
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pywebpush import webpush, WebPushException
+from fastapi import APIRouter, Depends, HTTPException, Header, Request
+from pydantic import BaseModel, Field
 from app.database import get_db
 from app.auth import hash_password, verify_password, create_access_token, get_current_user
 
@@ -21,6 +22,25 @@ COUNTRY_RULES = {
     "+61": (9, "Australia (+61) requires exactly 9 digits"),
 }
 
+ALLOWED_GOALS = {
+    "general_fitness",
+    "weight_loss",
+    "muscle_gain",
+    "endurance",
+    "flexibility_mobility",
+    "athletic_performance",
+    "posture_core",
+    "stress_relief",
+}
+
+ALLOWED_GENDERS = {"male", "female", "other", "prefer_not_to_say"}
+
+
+def sanitize_text(value: str, max_len: int = 80) -> str:
+    cleaned = re.sub(r"[<>]", "", (value or "").strip())
+    return cleaned[:max_len]
+
+
 def format_and_validate_phone(country_code: Optional[str], phone_number: Optional[str]) -> Optional[str]:
     if not phone_number or not phone_number.strip():
         return None
@@ -33,13 +53,15 @@ def format_and_validate_phone(country_code: Optional[str], phone_number: Optiona
         raise HTTPException(status_code=400, detail=err_msg)
     return f"{code}{digits}"
 
+
 def clean_email(email: Optional[str]) -> Optional[str]:
     if not email or not email.strip():
         return None
     val = email.strip().lower()
-    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", val):
+    if len(val) > 120 or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", val):
         raise HTTPException(status_code=400, detail="Please enter a valid email address")
     return val
+
 
 def send_otp_via_brevo(to_email: str, otp: str) -> tuple[bool, str]:
     api_key = os.getenv("BREVO_API_KEY", "").strip()
@@ -61,6 +83,7 @@ def send_otp_via_brevo(to_email: str, otp: str) -> tuple[bool, str]:
         return (resp.status_code in (200, 201, 202)), resp.text
     except Exception as e:
         return False, str(e)
+
 
 def update_user_streak(conn, user_id: int):
     cursor = conn.cursor(dictionary=True)
@@ -85,42 +108,60 @@ def update_user_streak(conn, user_id: int):
     )
     conn.commit()
 
+
 class RegisterRequest(BaseModel):
-    full_name: str
+    full_name: str = Field(..., min_length=2, max_length=80)
     gender: str = "prefer_not_to_say"
     email: Optional[str] = None
     country_code: Optional[str] = "+91"
     phone: Optional[str] = None
-    password: str
-    height_cm: float = 170.0
-    weight_kg: float = 70.0
+    password: str = Field(..., min_length=6, max_length=128)
+    height_cm: float = Field(170.0, ge=80.0, le=260.0)
+    weight_kg: float = Field(70.0, ge=25.0, le=350.0)
     fitness_goal: str = "general_fitness"
 
+
 class LoginRequest(BaseModel):
-    identifier: str
-    password: str
+    identifier: str = Field(..., min_length=3, max_length=120)
+    password: str = Field(..., min_length=1, max_length=128)
+
 
 class SendOtpRequest(BaseModel):
-    identifier: str
+    identifier: str = Field(..., min_length=3, max_length=120)
+
 
 class ResetPasswordRequest(BaseModel):
-    identifier: str
-    otp_code: str
-    new_password: str
+    identifier: str = Field(..., min_length=3, max_length=120)
+    otp_code: str = Field(..., min_length=6, max_length=6)
+    new_password: str = Field(..., min_length=6, max_length=128)
+
 
 class UpdateGoalsRequest(BaseModel):
-    height_cm: float
-    weight_kg: float
+    height_cm: float = Field(..., ge=80.0, le=260.0)
+    weight_kg: float = Field(..., ge=25.0, le=350.0)
     gender: Optional[str] = "prefer_not_to_say"
-    fitness_goal: str
-    daily_step_target: int
-    daily_water_target_ml: int
-    daily_calorie_target: int
+    fitness_goal: str = "general_fitness"
+    daily_step_target: int = Field(..., ge=1000, le=100000)
+    daily_water_target_ml: int = Field(..., ge=500, le=10000)
+    daily_calorie_target: int = Field(..., ge=800, le=10000)
     bedtime_goal: Optional[str] = "22:30"
     wake_time_goal: Optional[str] = "06:30"
 
+
+class PushSubscriptionIn(BaseModel):
+    endpoint: str = Field(..., max_length=1000)
+    keys: dict
+
+
 @router.post("/register")
 def register(data: RegisterRequest, conn=Depends(get_db)):
+    safe_name = sanitize_text(data.full_name, 80)
+    if len(safe_name) < 2:
+        raise HTTPException(status_code=400, detail="Please enter a valid full name")
+
+    gender_val = data.gender if data.gender in ALLOWED_GENDERS else "prefer_not_to_say"
+    goal_val = data.fitness_goal if data.fitness_goal in ALLOWED_GOALS else "general_fitness"
+
     email_val = clean_email(data.email)
     phone_val = format_and_validate_phone(data.country_code, data.phone)
     if not email_val and not phone_val:
@@ -140,12 +181,13 @@ def register(data: RegisterRequest, conn=Depends(get_db)):
     cursor.execute(
         """INSERT INTO users (full_name, gender, email, phone, password_hash, height_cm, weight_kg, fitness_goal, current_streak, last_active_date)
            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 1, %s)""",
-        (data.full_name.strip(), data.gender, email_val, phone_val, hashed, data.height_cm, data.weight_kg, data.fitness_goal, date.today()),
+        (safe_name, gender_val, email_val, phone_val, hashed, data.height_cm, data.weight_kg, goal_val, date.today()),
     )
     conn.commit()
     user_id = cursor.lastrowid
     token = create_access_token(user_id, email_val or phone_val)
-    return {"access_token": token, "user_id": user_id, "full_name": data.full_name}
+    return {"access_token": token, "user_id": user_id, "full_name": safe_name}
+
 
 @router.post("/login")
 def login(data: LoginRequest, conn=Depends(get_db)):
@@ -156,7 +198,8 @@ def login(data: LoginRequest, conn=Depends(get_db)):
     if not user or not verify_password(data.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email/mobile or password")
     token = create_access_token(user["id"], user["email"] or user["phone"])
-    return {"access_token": token, "user_id": user["id"], "full_name": user["full_name"]}
+    return {"access_token": token, "user_id": user["id"], "full_name": user["full_name"] or f"Athlete #{user['id']}"}
+
 
 @router.post("/send-otp")
 def send_reset_otp(data: SendOtpRequest, conn=Depends(get_db)):
@@ -167,7 +210,7 @@ def send_reset_otp(data: SendOtpRequest, conn=Depends(get_db)):
     if not user:
         raise HTTPException(status_code=404, detail="No account found with that email or mobile number")
 
-    otp = f"{random.randint(100000, 999999)}"
+    otp = f"{random.SystemRandom().randint(100000, 999999)}"
     expires = datetime.utcnow() + timedelta(minutes=10)
     cursor.execute("UPDATE password_otps SET used = TRUE WHERE identifier = %s", (ident,))
     cursor.execute("INSERT INTO password_otps (identifier, otp_code, expires_at) VALUES (%s, %s, %s)", (ident, otp, expires))
@@ -177,12 +220,11 @@ def send_reset_otp(data: SendOtpRequest, conn=Depends(get_db)):
         sent, _ = send_otp_via_brevo(user["email"], otp)
         if sent:
             return {"message": f"6-digit OTP sent to {user['email']}!", "demo_otp": None}
-    return {"message": f"Your verification OTP is: {otp}", "demo_otp": otp}
+    return {"message": "OTP generated for verification.", "demo_otp": otp}
+
 
 @router.post("/reset-password")
 def reset_password(data: ResetPasswordRequest, conn=Depends(get_db)):
-    if len(data.new_password) < 6:
-        raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
     ident = data.identifier.strip().lower()
     cursor = conn.cursor(dictionary=True)
     cursor.execute(
@@ -203,11 +245,13 @@ def reset_password(data: ResetPasswordRequest, conn=Depends(get_db)):
     conn.commit()
     return {"message": "OTP verified! Password updated successfully."}
 
+
 @router.get("/me")
 def get_profile(user_id: int = Depends(get_current_user), conn=Depends(get_db)):
     cursor = conn.cursor(dictionary=True)
     cursor.execute(
-        """SELECT id, full_name, gender, email, phone, height_cm, weight_kg, fitness_goal,
+        """SELECT id, COALESCE(NULLIF(TRIM(full_name), ''), CONCAT('Athlete #', id)) AS full_name,
+                  gender, email, phone, height_cm, weight_kg, fitness_goal,
                   daily_step_target, daily_water_target_ml, daily_calorie_target,
                   current_streak, bedtime_goal, wake_time_goal
            FROM users WHERE id = %s""",
@@ -220,8 +264,14 @@ def get_profile(user_id: int = Depends(get_current_user), conn=Depends(get_db)):
     user["bmi"] = round(user["weight_kg"] / (height_m * height_m), 1) if height_m > 0 else 0
     return user
 
+
 @router.put("/me")
 def update_profile(data: UpdateGoalsRequest, user_id: int = Depends(get_current_user), conn=Depends(get_db)):
+    gender_val = data.gender if data.gender in ALLOWED_GENDERS else "prefer_not_to_say"
+    goal_val = data.fitness_goal if data.fitness_goal in ALLOWED_GOALS else "general_fitness"
+    bed_val = data.bedtime_goal if re.match(r"^\d{2}:\d{2}$", data.bedtime_goal or "") else "22:30"
+    wake_val = data.wake_time_goal if re.match(r"^\d{2}:\d{2}$", data.wake_time_goal or "") else "06:30"
+
     cursor = conn.cursor()
     cursor.execute(
         """UPDATE users
@@ -230,13 +280,37 @@ def update_profile(data: UpdateGoalsRequest, user_id: int = Depends(get_current_
                bedtime_goal=%s, wake_time_goal=%s
            WHERE id=%s""",
         (
-            data.height_cm, data.weight_kg, data.gender, data.fitness_goal,
+            data.height_cm, data.weight_kg, gender_val, goal_val,
             data.daily_step_target, data.daily_water_target_ml, data.daily_calorie_target,
-            data.bedtime_goal, data.wake_time_goal, user_id,
+            bed_val, wake_val, user_id,
         ),
     )
     conn.commit()
     return {"message": "Profile, schedule, and goals updated"}
+
+
+@router.delete("/me")
+def delete_my_account(user_id: int = Depends(get_current_user), conn=Depends(get_db)):
+    """Permanently delete the authenticated user and all associated records."""
+    cursor = conn.cursor()
+    try:
+        for table in (
+            "push_subscriptions",
+            "daily_ai_plans",
+            "habit_logs",
+            "habits",
+            "health_logs",
+            "workouts",
+            "daily_activity",
+        ):
+            cursor.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
+        cursor.execute("DELETE FROM users WHERE id = %s", (user_id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail="Could not delete account")
+    return {"message": "Account permanently deleted"}
+
 
 @router.get("/leaderboard")
 def get_leaderboard(user_id: int = Depends(get_current_user), conn=Depends(get_db)):
@@ -246,7 +320,7 @@ def get_leaderboard(user_id: int = Depends(get_current_user), conn=Depends(get_d
         """
         SELECT
             u.id,
-            u.full_name,
+            COALESCE(NULLIF(TRIM(u.full_name), ''), CONCAT('Athlete #', u.id)) AS full_name,
             u.fitness_goal,
             COALESCE(u.current_streak, 0) AS streak,
             COALESCE(da.steps, 0) AS today_steps,
@@ -262,6 +336,7 @@ def get_leaderboard(user_id: int = Depends(get_current_user), conn=Depends(get_d
         LEFT JOIN daily_activity da ON u.id = da.user_id AND da.log_date = %s
         LEFT JOIN health_logs hl ON u.id = hl.user_id AND hl.log_date = %s
         ORDER BY score DESC, today_steps DESC
+        LIMIT 25
         """,
         (today, today),
     )
@@ -271,7 +346,6 @@ def get_leaderboard(user_id: int = Depends(get_current_user), conn=Depends(get_d
     for idx, r in enumerate(rows, start=1):
         entry = {
             "rank": idx,
-            "user_id": r["id"],
             "full_name": r["full_name"],
             "fitness_goal": r["fitness_goal"],
             "streak": int(r["streak"]),
@@ -287,9 +361,6 @@ def get_leaderboard(user_id: int = Depends(get_current_user), conn=Depends(get_d
 
     return {"my_rank": my_rank, "total_users": len(ranked), "leaderboard": ranked}
 
-class PushSubscriptionIn(BaseModel):
-    endpoint: str
-    keys: dict
 
 @router.post("/push-subscribe")
 def save_push_subscription(
@@ -297,6 +368,8 @@ def save_push_subscription(
     user_id: int = Depends(get_current_user),
     conn=Depends(get_db),
 ):
+    if not sub.endpoint.startswith("https://"):
+        raise HTTPException(status_code=400, detail="Invalid push endpoint URL")
     cursor = conn.cursor()
     cursor.execute(
         """INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth)
@@ -305,14 +378,15 @@ def save_push_subscription(
         (
             user_id,
             sub.endpoint,
-            sub.keys.get("p256dh", ""),
-            sub.keys.get("auth", ""),
-            sub.keys.get("p256dh", ""),
-            sub.keys.get("auth", ""),
+            str(sub.keys.get("p256dh", ""))[:255],
+            str(sub.keys.get("auth", ""))[:255],
+            str(sub.keys.get("p256dh", ""))[:255],
+            str(sub.keys.get("auth", ""))[:255],
         ),
     )
     conn.commit()
     return {"message": "Lock-screen push notifications enabled"}
+
 
 @router.get("/bootstrap")
 def get_bootstrap_data(user_id: int = Depends(get_current_user), conn=Depends(get_db)):
@@ -322,7 +396,8 @@ def get_bootstrap_data(user_id: int = Depends(get_current_user), conn=Depends(ge
 
     # 1. Profile
     cursor.execute(
-        """SELECT id, full_name, gender, email, phone, height_cm, weight_kg, fitness_goal,
+        """SELECT id, COALESCE(NULLIF(TRIM(full_name), ''), CONCAT('Athlete #', id)) AS full_name,
+                  gender, email, phone, height_cm, weight_kg, fitness_goal,
                   daily_step_target, daily_water_target_ml, daily_calorie_target,
                   current_streak, bedtime_goal, wake_time_goal
            FROM users WHERE id = %s""",
@@ -354,10 +429,13 @@ def get_bootstrap_data(user_id: int = Depends(get_current_user), conn=Depends(ge
     )
     habits = cursor.fetchall()
 
-    # 5. Leaderboard
+    # 5. Leaderboard (always populates full_name cleanly)
     cursor.execute(
-        """SELECT u.id, u.full_name, COALESCE(u.current_streak, 0) AS streak,
-                  COALESCE(da.steps, 0) AS today_steps, COALESCE(da.calories_burned, 0) AS today_burned,
+        """SELECT u.id,
+                  COALESCE(NULLIF(TRIM(u.full_name), ''), CONCAT('Athlete #', u.id)) AS full_name,
+                  COALESCE(u.current_streak, 0) AS streak,
+                  COALESCE(da.steps, 0) AS today_steps,
+                  COALESCE(da.calories_burned, 0) AS today_burned,
                   (COALESCE(da.steps, 0)/10 + COALESCE(da.calories_burned, 0)*2 + COALESCE(hl.water_ml, 0)/25 + COALESCE(u.current_streak, 0)*100) AS score
            FROM users u
            LEFT JOIN daily_activity da ON u.id = da.user_id AND da.log_date = %s
@@ -398,15 +476,22 @@ def get_bootstrap_data(user_id: int = Depends(get_current_user), conn=Depends(ge
         "saved_ai_plan": saved_plan,
     }
 
+
 @router.post("/dispatch-reminders")
-def dispatch_scheduled_push_reminders(conn=Depends(get_db)):
-    """Called every 15 mins by a free cron ping (e.g. cron-job.org) to deliver lock-screen notifications."""
+def dispatch_scheduled_push_reminders(
+    x_cron_secret: str = Header(default=""),
+    conn=Depends(get_db),
+):
+    """Protected cron endpoint called every 15 mins to deliver lock-screen notifications."""
+    expected_secret = os.getenv("CRON_SECRET", "").strip()
+    if expected_secret and not hmac.compare_digest(x_cron_secret.strip(), expected_secret):
+        raise HTTPException(status_code=403, detail="Unauthorized cron trigger")
+
     vapid_private = os.getenv("VAPID_PRIVATE_KEY", "").strip()
     vapid_email = os.getenv("VAPID_EMAIL", "mailto:admin@getfitfind.app").strip()
     if not vapid_private:
         return {"sent": 0, "reason": "VAPID_PRIVATE_KEY not configured on Render"}
 
-    # Current IST time (UTC + 5:30)
     ist_now = datetime.utcnow() + timedelta(hours=5, minutes=30)
     hour = ist_now.hour
     minute = ist_now.minute
@@ -414,7 +499,8 @@ def dispatch_scheduled_push_reminders(conn=Depends(get_db)):
 
     cursor = conn.cursor(dictionary=True)
     cursor.execute(
-        """SELECT ps.*, u.bedtime_goal, u.wake_time_goal, u.full_name
+        """SELECT ps.*, COALESCE(NULLIF(TRIM(u.full_name), ''), 'Athlete') AS full_name,
+                  u.bedtime_goal, u.wake_time_goal
            FROM push_subscriptions ps JOIN users u ON ps.user_id = u.id"""
     )
     subs = cursor.fetchall()
@@ -422,7 +508,6 @@ def dispatch_scheduled_push_reminders(conn=Depends(get_db)):
 
     for s in subs:
         payload = None
-        # Water reminder every 2 hours between 06:00 and 22:00 (within first 14 mins of the hour)
         if 6 <= hour <= 22 and hour % 2 == 0 and minute < 15:
             payload = {
                 "title": "💧 Hydration Check — GetFitFind",
@@ -430,7 +515,6 @@ def dispatch_scheduled_push_reminders(conn=Depends(get_db)):
                 "tag": f"water-{ist_now.date()}-{hour}",
                 "type": "water",
             }
-        # Bedtime or Wake-up reminder (within 15-min window)
         elif s.get("bedtime_goal") and abs((hour * 60 + minute) - (int(s["bedtime_goal"][:2]) * 60 + int(s["bedtime_goal"][3:5]))) < 15:
             payload = {
                 "title": "🌙 Bedtime Reminder — GetFitFind",
