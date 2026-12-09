@@ -177,6 +177,7 @@
       </section>
 
       <!-- 3. HYDRATION, SLEEP & HABITS TAB -->
+      <!-- 3. HYDRATION, SLEEP, WORKOUTS & HABITS TAB -->
       <section id="tab-health" class="tab-section space-y-5">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
           <!-- Water Tracker -->
@@ -213,6 +214,31 @@
           </form>
         </div>
 
+        <!-- Custom Workout & Calorie Logger -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <form id="workoutForm" class="bg-white p-6 rounded-3xl border border-[#E8E4D5] space-y-3">
+            <h3 class="text-base font-bold text-[#101C2C]">Log Custom Workout</h3>
+            <input type="text" id="wName" placeholder="e.g. Evening Jog, Push-ups" required class="w-full px-3.5 py-2.5 rounded-xl border border-[#A4C3B2] text-sm" />
+            <div class="grid grid-cols-2 gap-3">
+              <input type="number" id="wDuration" placeholder="Duration (mins)" required class="w-full px-3.5 py-2.5 rounded-xl border border-[#A4C3B2] text-sm" />
+              <input type="number" id="wCalories" placeholder="Calories burned" required class="w-full px-3.5 py-2.5 rounded-xl border border-[#A4C3B2] text-sm" />
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-[#101C2C] text-[#20D6C7] text-xs font-bold">Save Workout (+1 Streak)</button>
+          </form>
+
+          <form id="calorieForm" class="bg-[#F6F4EA] p-6 rounded-3xl border border-[#E8E4D5] space-y-3">
+            <h3 class="text-base font-bold text-[#343D2D]">Update Daily Calorie Intake</h3>
+            <input type="number" id="calInput" placeholder="Total kcal consumed today" required class="w-full px-3.5 py-2.5 rounded-xl border border-[#A4C3B2] bg-white text-sm" />
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-[#344E41] text-white text-xs font-bold">Set Total Calories</button>
+          </form>
+        </div>
+
+        <!-- Today's Completed Workouts -->
+        <div class="bg-white p-6 rounded-3xl border border-[#E8E4D5]">
+          <h3 class="text-base font-bold text-[#101C2C] mb-3">Today's Completed Workouts</h3>
+          <ul id="workoutList" class="space-y-2 text-sm"></ul>
+        </div>
+
         <!-- Daily Healthy Habits -->
         <div class="bg-white p-6 rounded-3xl border border-[#E8E4D5] space-y-4">
           <h3 class="text-base font-bold text-[#101C2C]">Daily Healthy Habits</h3>
@@ -222,9 +248,7 @@
           </form>
           <ul id="habitList" class="divide-y divide-[#E8E4D5]"></ul>
         </div>
-      </section>
-
-      <!-- 4. GLOBAL RANKING & PROGRESS ANALYTICS TAB -->
+      </section>      <!-- 4. GLOBAL RANKING & PROGRESS ANALYTICS TAB -->
       <section id="tab-rank" class="tab-section space-y-5">
         <!-- Community Leaderboard -->
         <div class="bg-white p-6 rounded-3xl border border-[#E8E4D5]">

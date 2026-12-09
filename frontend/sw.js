@@ -1,4 +1,4 @@
-const CACHE_NAME = "getfitfind-v5";
+const CACHE_NAME = "getfitfind-v7";
 const STATIC_ASSETS = [
   "/",
   "/index.html",
