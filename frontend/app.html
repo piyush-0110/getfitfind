@@ -139,41 +139,6 @@
         </div>
       </section>
 
-      <!-- 2. ACTIVITY & STEPS TAB -->
-      <section id="tab-activity" class="tab-section space-y-5">
-        <div class="bg-[#101C2C] text-white p-6 rounded-3xl">
-          <div class="flex items-center justify-between">
-            <div>
-              <span id="healthSourceBadge" class="px-2.5 py-1 rounded-full bg-[#20D6C7]/20 text-[#8AF3DE] text-[11px] font-bold">● ALWAYS-ON SENSOR ACTIVE</span>
-              <h2 class="text-lg font-bold mt-2">Automatic Step Counter</h2>
-              <p class="text-xs text-slate-300">Steps are saved continuously across sessions and auto-add to calories burned.</p>
-            </div>
-          </div>
-          <p class="text-4xl font-extrabold text-[#D7F36B] mt-4"><span id="actSteps">0</span> <span class="text-sm font-normal text-slate-300">steps saved today</span></p>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <form id="workoutForm" class="bg-white p-6 rounded-3xl border border-[#E8E4D5] space-y-3">
-            <h3 class="text-base font-bold text-[#101C2C]">Log Custom Workout</h3>
-            <input type="text" id="wName" placeholder="e.g. Evening Jog, Push-ups" required class="w-full px-3.5 py-2.5 rounded-xl border border-[#A4C3B2] text-sm" />
-            <div class="grid grid-cols-2 gap-3">
-              <input type="number" id="wDuration" placeholder="Duration (mins)" required class="w-full px-3.5 py-2.5 rounded-xl border border-[#A4C3B2] text-sm" />
-              <input type="number" id="wCalories" placeholder="Calories burned" required class="w-full px-3.5 py-2.5 rounded-xl border border-[#A4C3B2] text-sm" />
-            </div>
-            <button type="submit" class="w-full py-2.5 rounded-xl bg-[#101C2C] text-[#20D6C7] text-xs font-bold">Save Workout (+1 Streak)</button>
-          </form>
-
-          <form id="calorieForm" class="bg-[#F6F4EA] p-6 rounded-3xl border border-[#E8E4D5] space-y-3">
-            <h3 class="text-base font-bold text-[#343D2D]">Update Daily Calorie Intake</h3>
-            <input type="number" id="calInput" placeholder="Total kcal consumed today" required class="w-full px-3.5 py-2.5 rounded-xl border border-[#A4C3B2] bg-white text-sm" />
-            <button type="submit" class="w-full py-2.5 rounded-xl bg-[#344E41] text-white text-xs font-bold">Set Total Calories</button>
-          </form>
-        </div>
-
-        <div class="bg-white p-6 rounded-3xl border border-[#E8E4D5]">
-          <h3 class="text-base font-bold text-[#101C2C] mb-3">Today's Completed Workouts</h3>
-          <ul id="workoutList" class="space-y-2 text-sm"></ul>
-        </div>
       </section>
 
       <!-- 3. HYDRATION, SLEEP & HABITS TAB -->
