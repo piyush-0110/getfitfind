@@ -18,14 +18,14 @@
 
   <!-- Mobile Top Header (with Red Sign Out Button) -->
   <header class="md:hidden sticky top-0 z-40 bg-[#101C2C] text-white px-4 py-3 flex items-center justify-between shadow-sm">
-  <div class="flex items-center gap-2.5">
-    <img src="icons/logo.png" alt="GetFitFind" class="w-8 h-8 rounded-xl object-contain bg-white p-0.5" />
-    <span class="font-bold text-base tracking-tight">GetFitFind</span>
-  </div>
-  <div class="flex items-center gap-2">
-    <button id="installPwaBtnMobile" class="hidden px-3 py-1.5 rounded-xl bg-[#20D6C7] text-[#101C2C] text-xs font-extrabold">Install</button>
-    <button id="logoutBtnTopMobile" class="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition">Sign Out</button>
-  </div>
+    <div class="flex items-center gap-2.5">
+      <img src="icons/logo.png" alt="GetFitFind" class="w-8 h-8 rounded-xl object-contain bg-white p-0.5" />
+      <span class="font-bold text-base tracking-tight">GetFitFind</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <button id="installPwaBtnMobile" class="hidden px-3 py-1.5 rounded-xl bg-[#20D6C7] text-[#101C2C] text-xs font-extrabold">Install</button>
+      <button id="logoutBtnTopMobile" class="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition">Sign Out</button>
+    </div>
   </header>
 
   <div class="flex min-h-screen">
@@ -41,7 +41,7 @@
         </div>
         <nav class="space-y-1.5">
           <button data-tab="dashboard" class="nav-btn active w-full text-left px-4 py-3 rounded-2xl text-sm text-[#343D2D] hover:bg-[#F6F4EA] transition">Dashboard & AI</button>
-          <button data-tab="activity" class="nav-btn w-full text-left px-4 py-3 rounded-2xl text-sm text-[#343D2D] hover:bg-[#F6F4EA] transition">Activity & Steps</button>
+         <!-- <button data-tab="activity" class="nav-btn w-full text-left px-4 py-3 rounded-2xl text-sm text-[#343D2D] hover:bg-[#F6F4EA] transition">Activity & Steps</button>-->
           <button data-tab="health" class="nav-btn w-full text-left px-4 py-3 rounded-2xl text-sm text-[#343D2D] hover:bg-[#F6F4EA] transition">Hydration & Sleep</button>
           <button data-tab="rank" class="nav-btn w-full text-left px-4 py-3 rounded-2xl text-sm text-[#343D2D] hover:bg-[#F6F4EA] transition">Rank & Progress</button>
           <button data-tab="profile" class="nav-btn w-full text-left px-4 py-3 rounded-2xl text-sm text-[#343D2D] hover:bg-[#F6F4EA] transition">Profile & Streak</button>
@@ -57,15 +57,16 @@
     <!-- Main Content -->
     <main class="flex-1 p-4 md:p-8 max-w-5xl mx-auto w-full space-y-5">
       <!-- First-Launch Device Health & Lock-Screen Notification Permission Banner -->
-<div id="permissionSetupBanner" class="hidden bg-white p-4 rounded-3xl border-2 border-[#20D6C7] shadow-sm flex flex-wrap items-center justify-between gap-3">
-  <div>
-    <p class="text-sm font-extrabold text-[#101C2C]">Enable Lock-Screen Reminders & System Step Sync</p>
-    <p class="text-xs text-[#697653]">Allow notifications (6 AM–10 PM water & sleep alerts) and connect your phone's built-in step counter / Health Connect.</p>
-  </div>
-  <button id="grantAllPermissionsBtn" class="px-4 py-2.5 rounded-2xl bg-[#101C2C] text-[#D7F36B] text-xs font-extrabold hover:opacity-90">
-    Allow & Connect
-  </button>
-</div>
+      <div id="permissionSetupBanner" class="hidden bg-white p-4 rounded-3xl border-2 border-[#20D6C7] shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p class="text-sm font-extrabold text-[#101C2C]">Enable Lock-Screen Reminders & System Step Sync</p>
+          <p class="text-xs text-[#697653]">Allow notifications (6 AM–10 PM water & sleep alerts) and connect your phone's built-in step counter / Health Connect.</p>
+        </div>
+        <button id="grantAllPermissionsBtn" class="px-4 py-2.5 rounded-2xl bg-[#101C2C] text-[#D7F36B] text-xs font-extrabold hover:opacity-90">
+          Allow & Connect
+        </button>
+      </div>
+
       <!-- Interactive 2-Hour Water Reminder Banner (6 AM - 10 PM) -->
       <div id="waterReminderBanner" class="hidden bg-[#101C2C] text-white p-4 rounded-2xl shadow-md border border-[#20D6C7]/40 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -139,11 +140,11 @@
       </section>
 
       <!-- 2. ACTIVITY & STEPS TAB -->
-      <section id="healthSourceBadge" class="tab-section space-y-5">
+      <section id="tab-activity" class="tab-section space-y-5">
         <div class="bg-[#101C2C] text-white p-6 rounded-3xl">
           <div class="flex items-center justify-between">
             <div>
-              <span class="px-2.5 py-1 rounded-full bg-[#20D6C7]/20 text-[#8AF3DE] text-[11px] font-bold">● ALWAYS-ON SENSOR ACTIVE</span>
+              <span id="healthSourceBadge" class="px-2.5 py-1 rounded-full bg-[#20D6C7]/20 text-[#8AF3DE] text-[11px] font-bold">● ALWAYS-ON SENSOR ACTIVE</span>
               <h2 class="text-lg font-bold mt-2">Automatic Step Counter</h2>
               <p class="text-xs text-slate-300">Steps are saved continuously across sessions and auto-add to calories burned.</p>
             </div>
@@ -345,6 +346,17 @@
             <button type="button" id="logoutBtnMobile" class="md:hidden px-5 py-2.5 rounded-2xl bg-red-600 text-white text-xs font-bold">Sign Out</button>
           </div>
         </form>
+
+        <!-- Permanent Account Deletion Card -->
+        <div class="p-5 rounded-3xl bg-red-50 border border-red-200">
+          <h3 class="text-sm font-extrabold text-red-700">Danger Zone — Delete Account</h3>
+          <p class="text-xs text-red-600 mt-1 mb-3">
+            Permanently delete your GetFitFind account, workout logs, hydration history, habits, and streak. This action cannot be undone.
+          </p>
+          <button type="button" id="deleteAccountBtn" class="px-4 py-2.5 rounded-2xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold transition">
+            Delete Account Permanently
+          </button>
+        </div>
       </section>
     </main>
   </div>
@@ -352,7 +364,7 @@
   <!-- Mobile Bottom Navigation -->
   <nav class="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#E8E4D5] flex justify-around py-2 px-1 z-50 shadow-lg">
     <button data-tab="dashboard" class="nav-btn active px-2.5 py-2 rounded-xl text-[11px]">Home</button>
-    <button data-tab="activity" class="nav-btn px-2.5 py-2 rounded-xl text-[11px]">Steps</button>
+   <!-- <button data-tab="activity" class="nav-btn px-2.5 py-2 rounded-xl text-[11px]">Steps</button>-->
     <button data-tab="health" class="nav-btn px-2.5 py-2 rounded-xl text-[11px]">Health</button>
     <button data-tab="rank" class="nav-btn px-2.5 py-2 rounded-xl text-[11px]">Rank</button>
     <button data-tab="profile" class="nav-btn px-2.5 py-2 rounded-xl text-[11px]">Profile</button>

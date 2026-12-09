@@ -30,6 +30,7 @@ function setText(id, val) {
   if (el) el.textContent = val;
 }
 
+
 function setValue(id, val) {
   const el = document.getElementById(id);
   if (el) el.value = val;
@@ -71,17 +72,13 @@ function showToast(message, isSuccess = true) {
   toast.classList.remove("hidden");
   setTimeout(() => toast.classList.add("hidden"), 3500);
 }
-
 function switchTab(target) {
-  const normalized = target === "steps" ? "activity" : target;
-  // Support both id="tab-activity" and legacy id="healthSourceBadge" if older HTML is cached
-  const targetSection =
-    document.getElementById(`tab-${normalized}`) ||
-    (normalized === "activity" ? document.getElementById("healthSourceBadge") : null);
+  const normalized = target === "steps" || target === "activity" ? "dashboard" : target;
+  const targetSection = document.getElementById(`tab-${normalized}`);
   if (!targetSection) return;
 
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-  document.querySelectorAll(`.nav-btn[data-tab="${target}"], .nav-btn[data-tab="${normalized}"]`).forEach((b) =>
+  document.querySelectorAll(`.nav-btn[data-tab="${normalized}"]`).forEach((b) =>
     b.classList.add("active")
   );
   document.querySelectorAll(".tab-section").forEach((sec) => sec.classList.remove("active"));
