@@ -133,3 +133,14 @@ def get_dashboard_and_history(days: int = 7, user_id: int = Depends(get_current_
         "health_history": health_history,
         "badges": badges,
     }
+@router.delete("/habits/{habit_id}")
+def delete_habit(habit_id: int, user_id: int = Depends(get_current_user), conn=Depends(get_db)):
+    cursor = conn.cursor(dictionary=True)
+    cursor.execute("SELECT id FROM habits WHERE id = %s AND user_id = %s", (habit_id, user_id))
+    if not cursor.fetchone():
+        raise HTTPException(status_code=404, detail="Habit not found")
+
+    cursor.execute("DELETE FROM habit_logs WHERE habit_id = %s", (habit_id,))
+    cursor.execute("DELETE FROM habits WHERE id = %s AND user_id = %s", (habit_id, user_id))
+    conn.commit()
+    return {"message": "Habit removed"}
