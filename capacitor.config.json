@@ -1,0 +1,13 @@
+{
+  "appId": "com.getfitfind.wellness",
+  "appName": "GetFitFind",
+  "webDir": "frontend",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}

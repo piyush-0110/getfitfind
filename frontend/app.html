@@ -56,6 +56,16 @@
 
     <!-- Main Content -->
     <main class="flex-1 p-4 md:p-8 max-w-5xl mx-auto w-full space-y-5">
+      <!-- First-Launch Device Health & Lock-Screen Notification Permission Banner -->
+<div id="permissionSetupBanner" class="hidden bg-white p-4 rounded-3xl border-2 border-[#20D6C7] shadow-sm flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <p class="text-sm font-extrabold text-[#101C2C]">Enable Lock-Screen Reminders & System Step Sync</p>
+    <p class="text-xs text-[#697653]">Allow notifications (6 AM–10 PM water & sleep alerts) and connect your phone's built-in step counter / Health Connect.</p>
+  </div>
+  <button id="grantAllPermissionsBtn" class="px-4 py-2.5 rounded-2xl bg-[#101C2C] text-[#D7F36B] text-xs font-extrabold hover:opacity-90">
+    Allow & Connect
+  </button>
+</div>
       <!-- Interactive 2-Hour Water Reminder Banner (6 AM - 10 PM) -->
       <div id="waterReminderBanner" class="hidden bg-[#101C2C] text-white p-4 rounded-2xl shadow-md border border-[#20D6C7]/40 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -129,7 +139,7 @@
       </section>
 
       <!-- 2. ACTIVITY & STEPS TAB -->
-      <section id="tab-activity" class="tab-section space-y-5">
+      <section id="healthSourceBadge" class="tab-section space-y-5">
         <div class="bg-[#101C2C] text-white p-6 rounded-3xl">
           <div class="flex items-center justify-between">
             <div>

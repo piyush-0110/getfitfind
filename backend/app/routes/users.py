@@ -1,3 +1,5 @@
+import json
+from pywebpush import webpush, WebPushException
 import os
 import re
 import random
@@ -284,3 +286,176 @@ def get_leaderboard(user_id: int = Depends(get_current_user), conn=Depends(get_d
         ranked.append(entry)
 
     return {"my_rank": my_rank, "total_users": len(ranked), "leaderboard": ranked}
+
+class PushSubscriptionIn(BaseModel):
+    endpoint: str
+    keys: dict
+
+@router.post("/push-subscribe")
+def save_push_subscription(
+    sub: PushSubscriptionIn,
+    user_id: int = Depends(get_current_user),
+    conn=Depends(get_db),
+):
+    cursor = conn.cursor()
+    cursor.execute(
+        """INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth)
+           VALUES (%s, %s, %s, %s)
+           ON DUPLICATE KEY UPDATE p256dh=%s, auth=%s""",
+        (
+            user_id,
+            sub.endpoint,
+            sub.keys.get("p256dh", ""),
+            sub.keys.get("auth", ""),
+            sub.keys.get("p256dh", ""),
+            sub.keys.get("auth", ""),
+        ),
+    )
+    conn.commit()
+    return {"message": "Lock-screen push notifications enabled"}
+
+@router.get("/bootstrap")
+def get_bootstrap_data(user_id: int = Depends(get_current_user), conn=Depends(get_db)):
+    """Single fast endpoint returning profile, today's metrics, habits, rank, and saved AI plan."""
+    today = date.today()
+    cursor = conn.cursor(dictionary=True)
+
+    # 1. Profile
+    cursor.execute(
+        """SELECT id, full_name, gender, email, phone, height_cm, weight_kg, fitness_goal,
+                  daily_step_target, daily_water_target_ml, daily_calorie_target,
+                  current_streak, bedtime_goal, wake_time_goal
+           FROM users WHERE id = %s""",
+        (user_id,),
+    )
+    user = cursor.fetchone()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    h_m = user["height_cm"] / 100.0
+    user["bmi"] = round(user["weight_kg"] / (h_m * h_m), 1) if h_m > 0 else 0
+
+    # 2. Today's Activity & Workouts
+    cursor.execute("SELECT steps, calories_consumed, calories_burned FROM daily_activity WHERE user_id=%s AND log_date=%s", (user_id, today))
+    act = cursor.fetchone() or {"steps": 0, "calories_consumed": 0, "calories_burned": 0}
+
+    cursor.execute("SELECT id, workout_name, duration_mins, calories_burned FROM workouts WHERE user_id=%s AND workout_date=%s ORDER BY id DESC", (user_id, today))
+    workouts = cursor.fetchall()
+
+    # 3. Today's Health
+    cursor.execute("SELECT water_ml, sleep_hours FROM health_logs WHERE user_id=%s AND log_date=%s", (user_id, today))
+    health = cursor.fetchone() or {"water_ml": 0, "sleep_hours": 0}
+
+    # 4. Habits
+    cursor.execute(
+        """SELECT h.id, h.title, CASE WHEN hl.id IS NOT NULL THEN TRUE ELSE FALSE END AS completed
+           FROM habits h LEFT JOIN habit_logs hl ON h.id = hl.habit_id AND hl.log_date = %s
+           WHERE h.user_id = %s ORDER BY h.id DESC""",
+        (today, user_id),
+    )
+    habits = cursor.fetchall()
+
+    # 5. Leaderboard
+    cursor.execute(
+        """SELECT u.id, u.full_name, COALESCE(u.current_streak, 0) AS streak,
+                  COALESCE(da.steps, 0) AS today_steps, COALESCE(da.calories_burned, 0) AS today_burned,
+                  (COALESCE(da.steps, 0)/10 + COALESCE(da.calories_burned, 0)*2 + COALESCE(hl.water_ml, 0)/25 + COALESCE(u.current_streak, 0)*100) AS score
+           FROM users u
+           LEFT JOIN daily_activity da ON u.id = da.user_id AND da.log_date = %s
+           LEFT JOIN health_logs hl ON u.id = hl.user_id AND hl.log_date = %s
+           ORDER BY score DESC, today_steps DESC LIMIT 25""",
+        (today, today),
+    )
+    board_rows = cursor.fetchall()
+    leaderboard = []
+    my_rank = None
+    for idx, r in enumerate(board_rows, start=1):
+        item = {
+            "rank": idx,
+            "full_name": r["full_name"],
+            "streak": int(r["streak"]),
+            "today_steps": int(r["today_steps"]),
+            "today_burned": int(r["today_burned"]),
+            "score": round(float(r["score"])),
+            "is_me": r["id"] == user_id,
+        }
+        if r["id"] == user_id:
+            my_rank = item
+        leaderboard.append(item)
+
+    # 6. Saved Today AI Plan
+    cursor.execute("SELECT plan_json FROM daily_ai_plans WHERE user_id=%s AND plan_date=%s", (user_id, today))
+    plan_row = cursor.fetchone()
+    saved_plan = json.loads(plan_row["plan_json"]) if plan_row else None
+
+    return {
+        "profile": user,
+        "today_activity": act,
+        "workouts": workouts,
+        "today_health": {"water_ml": int(health["water_ml"] or 0), "sleep_hours": float(health["sleep_hours"] or 0)},
+        "habits": habits,
+        "my_rank": my_rank,
+        "leaderboard": leaderboard,
+        "saved_ai_plan": saved_plan,
+    }
+
+@router.post("/dispatch-reminders")
+def dispatch_scheduled_push_reminders(conn=Depends(get_db)):
+    """Called every 15 mins by a free cron ping (e.g. cron-job.org) to deliver lock-screen notifications."""
+    vapid_private = os.getenv("VAPID_PRIVATE_KEY", "").strip()
+    vapid_email = os.getenv("VAPID_EMAIL", "mailto:admin@getfitfind.app").strip()
+    if not vapid_private:
+        return {"sent": 0, "reason": "VAPID_PRIVATE_KEY not configured on Render"}
+
+    # Current IST time (UTC + 5:30)
+    ist_now = datetime.utcnow() + timedelta(hours=5, minutes=30)
+    hour = ist_now.hour
+    minute = ist_now.minute
+    hhmm = f"{hour:02d}:{minute:02d}"
+
+    cursor = conn.cursor(dictionary=True)
+    cursor.execute(
+        """SELECT ps.*, u.bedtime_goal, u.wake_time_goal, u.full_name
+           FROM push_subscriptions ps JOIN users u ON ps.user_id = u.id"""
+    )
+    subs = cursor.fetchall()
+    sent_count = 0
+
+    for s in subs:
+        payload = None
+        # Water reminder every 2 hours between 06:00 and 22:00 (within first 14 mins of the hour)
+        if 6 <= hour <= 22 and hour % 2 == 0 and minute < 15:
+            payload = {
+                "title": "💧 Hydration Check — GetFitFind",
+                "body": f"Hi {s['full_name']}, time for water! Tap to log +250, +400, or +500 ml.",
+                "tag": f"water-{ist_now.date()}-{hour}",
+                "type": "water",
+            }
+        # Bedtime or Wake-up reminder (within 15-min window)
+        elif s.get("bedtime_goal") and abs((hour * 60 + minute) - (int(s["bedtime_goal"][:2]) * 60 + int(s["bedtime_goal"][3:5]))) < 15:
+            payload = {
+                "title": "🌙 Bedtime Reminder — GetFitFind",
+                "body": f"It's {s['bedtime_goal']}. Time to wind down for optimal recovery!",
+                "tag": f"bed-{ist_now.date()}",
+                "type": "sleep",
+            }
+        elif s.get("wake_time_goal") and abs((hour * 60 + minute) - (int(s["wake_time_goal"][:2]) * 60 + int(s["wake_time_goal"][3:5]))) < 15:
+            payload = {
+                "title": "☀️ Wake-Up & Hydrate — GetFitFind",
+                "body": f"Good morning {s['full_name']}! Start your day with 250ml water.",
+                "tag": f"wake-{ist_now.date()}",
+                "type": "wake",
+            }
+
+        if payload:
+            try:
+                webpush(
+                    subscription_info={"endpoint": s["endpoint"], "keys": {"p256dh": s["p256dh"], "auth": s["auth"]}},
+                    data=json.dumps(payload),
+                    vapid_private_key=vapid_private,
+                    vapid_claims={"sub": vapid_email},
+                )
+                sent_count += 1
+            except WebPushException:
+                pass
+
+    return {"sent": sent_count, "ist_time": hhmm}

@@ -14,6 +14,7 @@ const GOAL_DISPLAY_NAMES = {
 };
 
 const AI_PLAN_CACHE_KEY = () => `gff_ai_plan_${new Date().toISOString().slice(0, 10)}`;
+const BOOTSTRAP_CACHE_KEY = "gff_bootstrap_cache_v1";
 
 document.getElementById("todayDateLabel").textContent = new Date().toLocaleDateString("en-US", {
   weekday: "long",
@@ -59,127 +60,133 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
 // Sign Out (Red Buttons)
 function logout() {
   localStorage.removeItem("gff_token");
+  localStorage.removeItem(BOOTSTRAP_CACHE_KEY);
   window.location.href = "index.html";
 }
 document.getElementById("logoutBtnDesktop").onclick = logout;
 document.getElementById("logoutBtnTopMobile").onclick = logout;
 document.getElementById("logoutBtnMobile").onclick = logout;
 
-// Load All Dashboard, Activity, Wellness, and Leaderboard Data
+// Paint Dashboard UI Instantly from Bootstrap Payload
+function applyDashboardData(data) {
+  if (!data || !data.profile) return;
+  const { profile, today_activity, workouts, today_health, habits, my_rank, leaderboard, saved_ai_plan } = data;
+
+  document.getElementById("userName").textContent = profile.full_name;
+  document.getElementById("bmiBadge").textContent = profile.bmi;
+  document.getElementById("goalBadge").textContent =
+    GOAL_DISPLAY_NAMES[profile.fitness_goal] || profile.fitness_goal;
+
+  const streak = profile.current_streak || 0;
+  document.getElementById("dashStreak").textContent = streak;
+  document.getElementById("profileStreakCount").textContent = streak;
+
+  const rankNum = my_rank ? my_rank.rank : "--";
+  document.getElementById("dashRank").textContent = rankNum;
+  document.getElementById("boardMyRank").textContent = rankNum;
+  document.getElementById("profileRankCount").textContent = rankNum;
+
+  document.getElementById("dashStepTarget").textContent = profile.daily_step_target;
+  document.getElementById("dashWaterTarget").textContent = profile.daily_water_target_ml;
+
+  // Populate Profile Form
+  document.getElementById("profGender").value = profile.gender || "prefer_not_to_say";
+  document.getElementById("profHeight").value = profile.height_cm;
+  document.getElementById("profWeight").value = profile.weight_kg;
+  document.getElementById("profGoal").value = profile.fitness_goal;
+  document.getElementById("profSteps").value = profile.daily_step_target;
+  document.getElementById("profWater").value = profile.daily_water_target_ml;
+  document.getElementById("profCalories").value = profile.daily_calorie_target;
+  document.getElementById("profBedtime").value = profile.bedtime_goal || "22:30";
+  document.getElementById("profWaketime").value = profile.wake_time_goal || "06:30";
+
+  // Start Smart Water & Sleep/Wake Schedule
+  initSmartNotifications(profile.bedtime_goal || "22:30", profile.wake_time_goal || "06:30");
+
+  // Extract Today's Metrics & Preserve Persistent Steps
+  const steps = setInitialSteps(today_activity?.steps || 0);
+  if (steps > (today_activity?.steps || 0)) {
+    syncStepsToServer(steps);
+  }
+
+  const calIn = today_activity?.calories_consumed || 0;
+  const calBurn = today_activity?.calories_burned || 0;
+  const water = today_health?.water_ml || 0;
+  const sleep = today_health?.sleep_hours || 0;
+
+  document.getElementById("dashSteps").textContent = steps;
+  document.getElementById("actSteps").textContent = steps;
+  document.getElementById("dashWater").textContent = water;
+  document.getElementById("healthWater").textContent = water;
+  document.getElementById("dashCalIn").textContent = calIn;
+  document.getElementById("dashCalBurn").textContent = calBurn;
+  document.getElementById("healthSleep").textContent = sleep;
+
+  document.getElementById("stepBar").style.width = `${Math.min(100, (steps / profile.daily_step_target) * 100)}%`;
+  document.getElementById("waterBar").style.width = `${Math.min(100, (water / profile.daily_water_target_ml) * 100)}%`;
+  document.getElementById("calBar").style.width = `${Math.min(100, (calIn / profile.daily_calorie_target) * 100)}%`;
+
+  // Render Today's Workouts
+  document.getElementById("workoutList").innerHTML = (workouts || []).length
+    ? workouts
+        .map(
+          (w) =>
+            `<li class="flex justify-between items-center p-3.5 rounded-2xl bg-[#F8F7F0] border border-[#E8E4D5]">
+              <span class="font-bold text-[#101C2C]">${w.workout_name}</span>
+              <span class="text-xs font-semibold text-[#344E41]">${w.duration_mins} mins • ${w.calories_burned} kcal</span>
+            </li>`
+        )
+        .join("")
+    : `<li class="text-xs text-[#697653]">No workouts logged yet today.</li>`;
+
+  // Render Habits
+  document.getElementById("habitList").innerHTML = (habits || []).length
+    ? habits
+        .map(
+          (h) =>
+            `<li class="py-3 flex items-center justify-between">
+              <label class="flex items-center gap-3 cursor-pointer">
+                <input type="checkbox" ${h.completed ? "checked" : ""} onchange="toggleHabit(${h.id})" class="w-4 h-4 accent-[#101C2C] rounded" />
+                <span class="text-sm font-medium ${h.completed ? "line-through text-[#697653]" : "text-[#101C2C]"}">${h.title}</span>
+              </label>
+            </li>`
+        )
+        .join("")
+    : `<li class="py-2 text-xs text-[#697653]">No habits added yet. Add one above or adopt an AI habit!</li>`;
+
+  // Render Leaderboard Table
+  document.getElementById("leaderboardBody").innerHTML = (leaderboard || [])
+    .map(
+      (u) => `
+      <tr class="${u.is_me ? "bg-[#D7F36B]/30 font-bold" : ""}">
+        <td class="py-3 px-2">#${u.rank}</td>
+        <td class="py-3 px-2">${u.full_name} ${u.is_me ? "<span class='text-[10px] px-1.5 py-0.5 rounded bg-[#101C2C] text-[#20D6C7]'>YOU</span>" : ""}</td>
+        <td class="py-3 px-2">${u.today_steps.toLocaleString()}</td>
+        <td class="py-3 px-2">${u.today_burned} kcal</td>
+        <td class="py-3 px-2">🔥 ${u.streak}d</td>
+        <td class="py-3 px-2 text-right font-extrabold text-[#101C2C]">${u.score}</td>
+      </tr>`
+    )
+    .join("");
+
+  if (saved_ai_plan) renderAiPlan(saved_ai_plan);
+}
+
+// Ultra-Fast Load: Instant Local Cache (<50ms) + Single Consolidated /bootstrap Sync
 async function loadDashboard() {
+  const cachedRaw = localStorage.getItem(BOOTSTRAP_CACHE_KEY);
+  if (cachedRaw) {
+    try {
+      applyDashboardData(JSON.parse(cachedRaw));
+    } catch (_) {}
+  }
+
   try {
-    const [profile, activity, wellness, habits, rankData] = await Promise.all([
-      apiFetch("/api/users/me"),
-      apiFetch("/api/activity/today"),
-      apiFetch("/api/wellness/summary?days=7"),
-      apiFetch("/api/wellness/habits"),
-      apiFetch("/api/users/leaderboard"),
-    ]);
-
-    document.getElementById("userName").textContent = profile.full_name;
-    document.getElementById("bmiBadge").textContent = profile.bmi;
-    document.getElementById("goalBadge").textContent =
-      GOAL_DISPLAY_NAMES[profile.fitness_goal] || profile.fitness_goal;
-
-    const streak = profile.current_streak || 0;
-    document.getElementById("dashStreak").textContent = streak;
-    document.getElementById("profileStreakCount").textContent = streak;
-
-    const myRank = rankData.my_rank ? rankData.my_rank.rank : "--";
-    document.getElementById("dashRank").textContent = myRank;
-    document.getElementById("boardMyRank").textContent = myRank;
-    document.getElementById("profileRankCount").textContent = myRank;
-
-    document.getElementById("dashStepTarget").textContent = profile.daily_step_target;
-    document.getElementById("dashWaterTarget").textContent = profile.daily_water_target_ml;
-
-    // Populate Profile Form
-    document.getElementById("profGender").value = profile.gender || "prefer_not_to_say";
-    document.getElementById("profHeight").value = profile.height_cm;
-    document.getElementById("profWeight").value = profile.weight_kg;
-    document.getElementById("profGoal").value = profile.fitness_goal;
-    document.getElementById("profSteps").value = profile.daily_step_target;
-    document.getElementById("profWater").value = profile.daily_water_target_ml;
-    document.getElementById("profCalories").value = profile.daily_calorie_target;
-    document.getElementById("profBedtime").value = profile.bedtime_goal || "22:30";
-    document.getElementById("profWaketime").value = profile.wake_time_goal || "06:30";
-
-    // Start Smart Water & Sleep/Wake Schedule
-    initSmartNotifications(profile.bedtime_goal || "22:30", profile.wake_time_goal || "06:30");
-
-    // Extract Today's Metrics & Preserve Persistent Steps
-    const todayAct = activity.today || {};
-    const todayWell = wellness.today || {};
-
-    const steps = setInitialSteps(todayAct.steps || 0);
-    if (steps > (todayAct.steps || 0)) {
-      syncStepsToServer(steps);
-    }
-
-    const calIn = todayAct.calories_consumed || 0;
-    const calBurn = todayAct.calories_burned || 0;
-    const water = todayWell.water_ml || 0;
-    const sleep = todayWell.sleep_hours || 0;
-
-    document.getElementById("dashSteps").textContent = steps;
-    document.getElementById("actSteps").textContent = steps;
-    document.getElementById("dashWater").textContent = water;
-    document.getElementById("healthWater").textContent = water;
-    document.getElementById("dashCalIn").textContent = calIn;
-    document.getElementById("dashCalBurn").textContent = calBurn;
-    document.getElementById("healthSleep").textContent = sleep;
-
-    document.getElementById("stepBar").style.width = `${Math.min(100, (steps / profile.daily_step_target) * 100)}%`;
-    document.getElementById("waterBar").style.width = `${Math.min(100, (water / profile.daily_water_target_ml) * 100)}%`;
-    document.getElementById("calBar").style.width = `${Math.min(100, (calIn / profile.daily_calorie_target) * 100)}%`;
-
-    // Render Today's Workouts
-    const workouts = activity.workouts || [];
-    document.getElementById("workoutList").innerHTML = workouts.length
-      ? workouts
-          .map(
-            (w) =>
-              `<li class="flex justify-between items-center p-3.5 rounded-2xl bg-[#F8F7F0] border border-[#E8E4D5]">
-                <span class="font-bold text-[#101C2C]">${w.workout_name}</span>
-                <span class="text-xs font-semibold text-[#344E41]">${w.duration_mins} mins • ${w.calories_burned} kcal</span>
-              </li>`
-          )
-          .join("")
-      : `<li class="text-xs text-[#697653]">No workouts logged yet today.</li>`;
-
-    // Render Habits
-    const habitItems = Array.isArray(habits) ? habits : habits.habits || [];
-    document.getElementById("habitList").innerHTML = habitItems.length
-      ? habitItems
-          .map(
-            (h) =>
-              `<li class="py-3 flex items-center justify-between">
-                <label class="flex items-center gap-3 cursor-pointer">
-                  <input type="checkbox" ${h.completed ? "checked" : ""} onchange="toggleHabit(${h.id})" class="w-4 h-4 accent-[#101C2C] rounded" />
-                  <span class="text-sm font-medium ${h.completed ? "line-through text-[#697653]" : "text-[#101C2C]"}">${h.title}</span>
-                </label>
-              </li>`
-          )
-          .join("")
-      : `<li class="py-2 text-xs text-[#697653]">No habits added yet. Add one above or adopt an AI habit!</li>`;
-
-    // Render Leaderboard Table
-    const board = rankData.leaderboard || [];
-    document.getElementById("leaderboardBody").innerHTML = board
-      .map(
-        (u) => `
-        <tr class="${u.is_me ? "bg-[#D7F36B]/30 font-bold" : ""}">
-          <td class="py-3 px-2">#${u.rank}</td>
-          <td class="py-3 px-2">${u.full_name} ${u.is_me ? "<span class='text-[10px] px-1.5 py-0.5 rounded bg-[#101C2C] text-[#20D6C7]'>YOU</span>" : ""}</td>
-          <td class="py-3 px-2">${u.today_steps.toLocaleString()}</td>
-          <td class="py-3 px-2">${u.today_burned} kcal</td>
-          <td class="py-3 px-2">🔥 ${u.streak}d</td>
-          <td class="py-3 px-2 text-right font-extrabold text-[#101C2C]">${u.score}</td>
-        </tr>`
-      )
-      .join("");
+    const freshData = await apiFetch("/api/users/bootstrap");
+    localStorage.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify(freshData));
+    applyDashboardData(freshData);
   } catch (err) {
-    showToast(err.message || "Failed to load dashboard", false);
+    if (!cachedRaw) showToast(err.message || "Failed to load dashboard", false);
   }
 }
 
@@ -242,7 +249,6 @@ function renderAiPlan(plan) {
 
   box.innerHTML = `
     <div class="space-y-4">
-      <!-- Workout Header & Log Button -->
       <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E8E4D5]">
         <div>
           <div class="flex items-center gap-2">
@@ -257,10 +263,8 @@ function renderAiPlan(plan) {
         </button>
       </div>
 
-      <!-- Animated Exercise Demos -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">${exercisesHtml}</div>
 
-      <!-- Personalized Diet Plan -->
       <div class="p-4 rounded-2xl bg-[#F6F4EA] border border-[#E8E4D5]">
         <div class="flex items-center justify-between mb-2">
           <h4 class="text-xs font-extrabold text-[#343D2D] uppercase">🥗 Recommended Daily Diet (${totalDietCal} kcal)</h4>
@@ -271,28 +275,12 @@ function renderAiPlan(plan) {
         ${dietHtml}
       </div>
 
-      <!-- AI Suggested Habits -->
       <div class="p-4 rounded-2xl bg-white border border-[#E8E4D5]">
         <h4 class="text-xs font-extrabold text-[#101C2C] uppercase mb-1.5">✨ AI Suggested Daily Habits</h4>
         ${habitsHtml}
       </div>
     </div>
   `;
-}
-
-async function loadSavedAiPlan() {
-  const cached = localStorage.getItem(AI_PLAN_CACHE_KEY());
-  if (cached) {
-    try {
-      renderAiPlan(JSON.parse(cached));
-    } catch (_) {}
-  }
-  try {
-    const res = await apiFetch("/api/ai/today");
-    if (res.exists && res.plan) {
-      renderAiPlan(res.plan);
-    }
-  } catch (_) {}
 }
 
 // Generate or Regenerate Day-Wise AI Workout (with GIFs), Diet Plan & Habits
@@ -484,14 +472,46 @@ document.getElementById("profileForm").onsubmit = async (e) => {
   }
 };
 
-// Initialize Always-On Step Sensor & Automatic Screen-Off Sleep Detector
-startAlwaysOnStepSensor((liveSteps) => {
+// First-Run Permission Banner for Lock-Screen Notifications & System Health Sync
+if (("Notification" in window && Notification.permission === "default") || !localStorage.getItem("gff_health_perm_granted")) {
+  const permBanner = document.getElementById("permissionSetupBanner");
+  if (permBanner) {
+    permBanner.classList.remove("hidden");
+    document.getElementById("grantAllPermissionsBtn").onclick = async () => {
+      if ("Notification" in window) {
+        const perm = await Notification.requestPermission();
+        if (perm === "granted") await subscribeToLockScreenPush();
+      }
+      await connectSystemHealthAndSteps((liveSteps) => {
+        document.getElementById("actSteps").textContent = liveSteps;
+        document.getElementById("dashSteps").textContent = liveSteps;
+        const target = parseInt(document.getElementById("dashStepTarget").textContent) || 8000;
+        document.getElementById("stepBar").style.width = `${Math.min(100, (liveSteps / target) * 100)}%`;
+      });
+      localStorage.setItem("gff_health_perm_granted", "1");
+      permBanner.classList.add("hidden");
+      showToast("System health sensor & lock-screen notifications connected!", true);
+    };
+  }
+}
+
+// Handle Quick Water Log from Lock-Screen Notification Tap
+const urlParams = new URLSearchParams(window.location.search);
+if (urlParams.get("quick_water")) {
+  const ml = parseInt(urlParams.get("quick_water"));
+  window.history.replaceState({}, "", "app.html");
+  if (ml > 0) logWater(ml);
+}
+
+// Connect System Health / Health Connect OR Internal Step Sensor
+connectSystemHealthAndSteps((liveSteps) => {
   document.getElementById("actSteps").textContent = liveSteps;
   document.getElementById("dashSteps").textContent = liveSteps;
   const target = parseInt(document.getElementById("dashStepTarget").textContent) || 8000;
   document.getElementById("stepBar").style.width = `${Math.min(100, (liveSteps / target) * 100)}%`;
 });
 
+// Automatic Screen-Off Sleep Detector
 initAutoSleepTracker(async (autoHours) => {
   try {
     await apiFetch("/api/wellness/sleep", "POST", { sleep_hours: autoHours });
@@ -500,8 +520,16 @@ initAutoSleepTracker(async (autoHours) => {
   } catch (_) {}
 });
 
+// Show cached AI plan immediately if present before network finishes
+const cachedPlanRaw = localStorage.getItem(AI_PLAN_CACHE_KEY());
+if (cachedPlanRaw) {
+  try {
+    renderAiPlan(JSON.parse(cachedPlanRaw));
+  } catch (_) {}
+}
+
 loadDashboard();
-loadSavedAiPlan();
+
 // Native PWA Install Prompt Handler
 let deferredInstallPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
